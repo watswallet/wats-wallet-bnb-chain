@@ -14,7 +14,8 @@
 // BIRIM SINIRI (pancake ile ayni): tutar HEP UI birimi dizesidir ve AYNEN mesaja gider; ham birime cevrim arka planda yapilir.
 //
 // KILIT POLITIKASI: referans kilidi ve fiyat etkisi onayi YOKTUR (`hasReferenceLock` / `hasPriceImpactGate` false). Fiyat korumasi
-// sunucuda sabittir (RWA referansindan en fazla %1 kotu); ihlal bir RED kodudur (REF_PRICE_OFF), ekran kilidi degildir.
+// sunucuda sabittir (RWA referansindan en fazla %1 kotu); ihlal bir RED kodudur (REF_PRICE_OFF; piyasa kapaliyken REF_PRICE_OFF_CLOSED),
+// ekran kilidi degildir.
 //
 // TEK KULLANIM (cift gonderim bekcisi): bir teklif EN FAZLA BIR KEZ place edilir. Arka plan ayni `lcxQuote`'u iki kez kabul edebilir
 // (kaydi tuketmez); bunun ekrandaki tek bekcisi bu motordur. Tek kullanim YEREL kimlige (`lc_N`) baglidir: LCX ayni quoteId'yi
@@ -23,12 +24,19 @@
 // ATS FAIL-CLOSED: gecerli `atsQuoted` (ucret > 0, komisyon >= 0) yoksa `SWAP` GONDERILMEZ (ATS_BLOCKED); arka plan tavani
 // `atsQuoted` yoksa sessizce atlardi.
 //
+// REFERANSSIZ HISSE (ozellik A, Gorev 16): arka plan referanssiz bir tekliflerde yanita `data.unref` GOSTERIMINI (unrefGuard.js
+// buildUnrefDisplay) ekler; motor onu `display.unref` olarak tasir ve teklifin KAYIT girdisine "referanssiz" isareti koyar. Karar arka
+// plandadir (tavan, kayit esitligi, onay); buradaki onay yerel ILK kilittir: referanssiz teklif `unrefAck === true` olmadan SWAP'a gitmez
+// (UNREF_ACK, teklif yanmaz) ve mesaja yalniz o zaman, ayri kosullu bir alan olarak `unrefAck: '<chainId>:<hisse>:<yon>'` girer
+// (LCX_PLACE_FIELDS degismez). Referanssiz satirda native odeme gizlenir (payTokens).
+//
 // ORTAK KORUMALAR: kimlik meta temizleme (sanitizeTokenData), ATS fail-closed kapisi (normalizeAtsQuoted), finitePositive, placeFail
 // ve send pancake ile ayni dosyadan gelir (placeGuards.js, tek kaynak); iki motorun `place` dizileri ayri kalir (mesaj alanlari
 // farkli) ve placeGuards.parity.test.js ayni girdi tablosunu ikisinden de gecirir.
 import { formatUnits } from 'ethers'
 import { isLcxStock, stockEntry } from '../../tokenizedStocks'
 import { LCX_PAY_TOKENS, lcxPayToken } from '../../lcx/payTokens'
+import { parseUnrefDisplay, unrefAckValue } from '../../lcx/unrefGuard'
 import { quoteRows as cowQuoteRows } from '../../stockTrade'
 import { gateLockedReply, parseStockGateError } from '../../stockGate/errors'
 import { ENGINE_ERROR, engineErrorKey } from './errors'
@@ -44,6 +52,8 @@ export const LCX_PLACE_FIELDS = Object.freeze([
 ])
 /** Istege bagli kimlik alanlari (gecmis karti sembol / logo): yalniz kimlik meta'si, display / tutar BURADAN GECMEZ. */
 export const LCX_PLACE_OPTIONAL_FIELDS = Object.freeze(['inTokenData', 'outTokenData'])
+/** Yalniz REFERANSSIZ tekliflerde SWAP mesajina eklenen ayri kosullu alan (testle kilitli): kullanicinin uyari onayi. */
+export const LCX_PLACE_UNREF_FIELDS = Object.freeze(['unrefAck'])
 const MAX_QUOTES = 32
 // Suresi dolmus kayit bu kadar daha tutulur: place QUOTE_NOT_FOUND yerine QUOTE_EXPIRED diyebilsin.
 const EXPIRED_GRACE_MS = 5 * 60 * 1000
@@ -70,15 +80,30 @@ const REFUSAL_CODE = Object.freeze({
   price_moved: ENGINE_ERROR.QUOTE_EXPIRED,
   // Gorev tablosunda YOK; hisse icin rota yoklugu LCX'ten gelir (Gorev 5: yedege dusmez) ve mevcut NO_ROUTE metni dogrudur.
   no_route: ENGINE_ERROR.NO_ROUTE,
+  // Referanssiz hisse: sunucunun kendi reddi (unref_*; ozellik A spec 8) ve LCX'in uc yeni reddi. Referansli satirlar icin de gecerlidir
+  // (yalniz hata metni iyilesir). transfer_tax / transfer_blocked: token aktarimi vergili ya da engelli, yeni bir metin gerekmez.
+  unref_cap: ENGINE_ERROR.UNREF_CAP,
+  unref_price_off: ENGINE_ERROR.UNREF_PRICE_OFF,
+  unref_cost: ENGINE_ERROR.UNREF_COST,
+  unref_buy_paused: ENGINE_ERROR.UNREF_BUY_PAUSED,
+  impact_too_high: ENGINE_ERROR.UNREF_COST,
+  pricing_unreliable: ENGINE_ERROR.UNREF_PRICE_OFF,
+  transfer_tax: ENGINE_ERROR.RWA_EXCLUDED,
+  transfer_blocked: ENGINE_ERROR.RWA_EXCLUDED,
 })
 // Eslesme tablosu 2: arka plan yanitinin `code`u -> motor kodu. LCX_QUOTE_MISMATCH'in HER alani (lcxQuote, kind, chainId, stock,
 // side, payToken, amount, slippage ya da alansiz) ve LCX_REQUOTE ayni sonuca gider: onay katmani kapanir, teklif yenilenir.
 const BACKGROUND_CODE = Object.freeze({
   LCX_UNAVAILABLE: ENGINE_ERROR.LCX_UNAVAILABLE,
+  // Kayma ayari LCX'in en fazla %20'sini asiyor: arka plan LCX'e hic istek atmadi; "hizmet kullanilamiyor" DEGIL, ayari dusurmek cozer.
+  LCX_SLIPPAGE_LIMIT: ENGINE_ERROR.SLIPPAGE_LIMIT,
   LCX_REQUOTE: ENGINE_ERROR.QUOTE_EXPIRED,
   LCX_QUOTE_MISMATCH: ENGINE_ERROR.QUOTE_EXPIRED,
   QUOTE_EXPIRED: ENGINE_ERROR.QUOTE_EXPIRED,
   LCX_TX_MISMATCH: ENGINE_ERROR.LCX_TX_REJECTED,
+  // Referanssiz hisse: arka planin yurutme tavani ve (yalniz SWAP'ta) onay reddi.
+  LCX_UNREF_CAP: ENGINE_ERROR.UNREF_CAP,
+  LCX_UNREF_ACK: ENGINE_ERROR.UNREF_ACK,
   INSUFFICIENT_BALANCE: ENGINE_ERROR.INSUFFICIENT_BALANCE,
   ONCHAIN_FAILED: ENGINE_ERROR.SWAP_REVERTED,
 })
@@ -144,12 +169,21 @@ function atsPayload(request) {
   }
 }
 
+// Kapali piyasada referans reddi: LCX referansi son KAPANIS fiyatidir, havuzlar ise islem gormeye devam eder; sunucunun %1 korumasi bu
+// yuzden alimlari reddeder ve sebep tutar degil kapali piyasadir. YALNIZ `lcxDetails.marketOpen === false` (kesin boolean) kapali sayilir:
+// true / null / yok / "false" dizesi / bozuk lcxDetails bugunku REF_PRICE_OFF olarak kalir. `lcxDetails` GUVENILMEZ sunucu verisidir.
+const marketClosedIn = (reply) => isObject(reply.lcxDetails) && reply.lcxDetails.marketOpen === false
+
 // Arka plan yaniti -> kapali motor kodu. Tanimayan kod / metin icin `fallback`; sebep UYDURULMAZ ("rota yok" asla varsayilan degildir).
+// quote, place ve lcxReplyCode ayni tabloyu kullanir. marketOpen YALNIZ referans reddini (REF_PRICE_OFF) ayirir; baska kodlari etkilemez.
 function mapReply(reply, fallback) {
   const refused = reply.code === 'LCX_REFUSED'
   const table = refused ? REFUSAL_CODE : BACKGROUND_CODE
   const key = refused ? reply.lcxCode : reply.code
-  if (typeof key === 'string' && Object.hasOwn(table, key)) return table[key]
+  if (typeof key === 'string' && Object.hasOwn(table, key)) {
+    const code = table[key]
+    return refused && code === ENGINE_ERROR.REF_PRICE_OFF && marketClosedIn(reply) ? ENGINE_ERROR.REF_PRICE_OFF_CLOSED : code
+  }
   // Kodsuz arka plan metinleri (ATS yolu): userOp zincirde ic revert etti / bakiye yetmedi. pancake ile ayni.
   const text = typeof reply.error === 'string' ? reply.error : ''
   if (text.includes(ATS_OP_FAILED)) return ENGINE_ERROR.SWAP_REVERTED
@@ -188,14 +222,15 @@ const copyJson = (value) => JSON.parse(JSON.stringify(value))
 
 /** `now` ve teklif omru test icin enjekte edilebilir; uretimde `lcxEngine` tekilidir. */
 export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_MS } = {}) {
-  // quoteId -> { request (lcxQuote dahil), expiresAt, used }. YALNIZ UI birimi istek ve zaman; display/yanit TUTULMAZ.
+  // quoteId -> { request (lcxQuote dahil), expiresAt, used, unref }. YALNIZ UI birimi istek, zaman ve "referanssiz" isareti (boolean);
+  // display/yanit TUTULMAZ (ekranin display.unref'i isaretin kaynagi degildir).
   const quotes = new Map()
   let seq = 0
 
-  const remember = (quoteId, request, expiresAt) => {
+  const remember = (quoteId, request, expiresAt, unref = false) => {
     const t = now()
     for (const [id, q] of quotes) if (q.expiresAt + EXPIRED_GRACE_MS < t) quotes.delete(id)
-    quotes.set(quoteId, { request, expiresAt, used: false })
+    quotes.set(quoteId, { request, expiresAt, used: false, unref: unref === true })
     while (quotes.size > MAX_QUOTES) quotes.delete(quotes.keys().next().value)
   }
 
@@ -243,8 +278,8 @@ export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_
       if (gateReason !== null) return gateLockedReply(gateReason)
       const code = mapReply(reply, ENGINE_ERROR.UNKNOWN)
       if (code === ENGINE_ERROR.UNKNOWN) console.error('Hisse teklifi alinamadi:', reply.error)
-      if (code === ENGINE_ERROR.INSUFFICIENT_LIQUIDITY) {
-        // fillsUpTo GIRDI tokenindedir: Al'da odeme tokeni, Sat'ta hisse.
+      if (code === ENGINE_ERROR.INSUFFICIENT_LIQUIDITY || code === ENGINE_ERROR.UNREF_CAP) {
+        // fillsUpTo GIRDI tokenindedir: Al'da odeme tokeni, Sat'ta hisse (UNREF_CAP'te de: tavan sunucu tarafinda bu birime cevrilir).
         const max = liquidityMax(reply.lcxDetails, request.side === 'buy' ? pay : stockEntry(request.chainId, request.stockAddress))
         if (max !== null) return fail(code, { max })
       }
@@ -257,6 +292,15 @@ export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_
     const data = reply.data
     const lcxQuote = data?.lcxQuote
     if (!isRwaQuote(lcxQuote)) return fail(ENGINE_ERROR.BAD_QUOTE_RESPONSE)
+    // Referanssiz teklif: `data.unref` GUVENILMEZ yanittir. Arka plan pencereye guard'i degil ondan turetilen alti alanli GOSTERIMI verir
+    // (background.js rwaQuoteResponse: side, capUsd, market, devBps, costBps, warnings). Kurallar ve taze kopya TEK yerde, unrefGuard.js
+    // parseUnrefDisplay'dedir; yon istegin yonuyle esit olmali. Gosterim varsa dogrulanir (bozuk gosterim = bozuk yanit, kayit olusmaz);
+    // yoksa referansli teklif.
+    let unref = null
+    if (data.unref !== undefined) {
+      unref = parseUnrefDisplay(data.unref, { side: request.side })
+      if (unref === null) return fail(ENGINE_ERROR.BAD_QUOTE_RESPONSE)
+    }
 
     const t = now()
     const quoteId = `lc_${++seq}`
@@ -282,8 +326,9 @@ export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_
       engine: 'lcx',
       routerLabel: 'LCX',
       ...(pay?.native === true ? { unitPrice: null, gapPct: null, gapWarn: false } : {}),
+      ...(unref ? { unref } : {}),
     }
-    remember(quoteId, { ...request, lcxQuote: copyJson(lcxQuote) }, expiresAt)
+    remember(quoteId, { ...request, lcxQuote: copyJson(lcxQuote) }, expiresAt, unref !== null)
     return {
       ...result,
       expiresAt,
@@ -293,7 +338,7 @@ export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_
     }
   }
 
-  async function place({ quote: q, request: asked, atsQuoted, atsBlocked, accountIndex, inTokenData, outTokenData } = {}) {
+  async function place({ quote: q, request: asked, atsQuoted, atsBlocked, accountIndex, inTokenData, outTokenData, unrefAck } = {}) {
     const quoteId = q?.quoteId
     if (typeof quoteId !== 'string' || quoteId === '') return placeFail(ENGINE_ERROR.QUOTE_NOT_FOUND)
     const entry = quotes.get(quoteId)
@@ -317,6 +362,15 @@ export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_
     const inMeta = sanitizeTokenData(inTokenData, stored.inTokenAddress)
     const outMeta = sanitizeTokenData(outTokenData, stored.outTokenAddress)
     if (inMeta === 'mismatch' || outMeta === 'mismatch') return placeFail(ENGINE_ERROR.QUOTE_MISMATCH)
+
+    // Referanssiz teklif: onay YALNIZ literal `true` ile gecer ('true', 1, onay dizesinin kendisi gecmez) ve ATS kontrollerinden ONCE
+    // sorulur (onay yoksa ATS durumu ne olursa olsun UNREF_ACK). Teklif yanmaz: onayla ayni teklif gonderilebilir. Mesaja giren deger
+    // kayitli istekten kurulur (hisse kucuk harf, yon teklifin yonu): ekranin verdigi baska bir deger kullanilmaz.
+    let ack = null
+    if (entry.unref === true) {
+      ack = unrefAck === true ? unrefAckValue({ chainId: stored.chainId, stockAddress: stored.stockAddress, side: stored.side }) : null
+      if (ack === null) return placeFail(ENGINE_ERROR.UNREF_ACK)
+    }
 
     if (atsBlocked === true) return placeFail(ENGINE_ERROR.ATS_BLOCKED)
     const approved = normalizeAtsQuoted(atsQuoted)
@@ -351,6 +405,7 @@ export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_
       atsQuoted: approved,
       lcxKind: 'rwa',
       lcxQuote: stored.lcxQuote,
+      ...(ack !== null ? { unrefAck: ack } : {}),
       ...(inMeta ? { inTokenData: inMeta } : {}),
       ...(outMeta ? { outTokenData: outMeta } : {}),
     }
@@ -396,8 +451,13 @@ export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_
     showsCowDisclosure: false,
     usesAts: true,
 
-    // Her LCX agi icin USDC, USDT, native (utils/lcx/payTokens.js). Kopya doner: tablo disaridan degistirilemez.
-    payTokens: (chainId) => (isLcxChain(chainId) ? LCX_PAY_TOKENS[chainId].map((t) => ({ ...t })) : []),
+    // Her LCX agi icin USDC, USDT, native (utils/lcx/payTokens.js). Kopya doner: tablo disaridan degistirilemez. REFERANSSIZ satirda
+    // (`row.referenced === false`, kesin boolean) native cikar: referanssiz hissede odeme stable olmali (arka plan native'i reddeder);
+    // ikinci arguman yok / null / baska deger bugunku davranistir (uc token).
+    payTokens: (chainId, row) =>
+      isLcxChain(chainId)
+        ? LCX_PAY_TOKENS[chainId].filter((t) => !(row?.referenced === false && t.native === true)).map((t) => ({ ...t }))
+        : [],
 
     buildQuoteMessage,
     quote,

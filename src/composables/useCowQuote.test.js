@@ -209,6 +209,42 @@ describe('createQuoteController', () => {
     })
   })
 
+  // Referanssiz hisse tavani (ozellik A, Gorev 16): UNREF_CAP da ayni "en fazla" satirini besler (ayni errorInfo.max sozlesmesi,
+  // ayni dogrulama); baska UNREF_* kodlari max tasimaz, gelse bile errorInfo null.
+  describe('UNREF_CAP errorInfo.max (referanssiz hisse tavani)', () => {
+    const TAVAN = (info, over = {}) => ({ success: false, code: 'UNREF_CAP', ...(info === undefined ? {} : { errorInfo: info }), ...over })
+    const run = async (res) => {
+      const { ctrl, send } = setup()
+      send.mockResolvedValueOnce(res)
+      ctrl.request(MSG)
+      await vi.advanceTimersByTimeAsync(600)
+      const snap = ctrl.snapshot()
+      ctrl.dispose()
+      return snap
+    }
+
+    it('gecerli max errorInfo olur', async () => {
+      const snap = await run(TAVAN({ max: '1000 USDC' }))
+      expect(snap).toMatchObject({ state: 'error', errorCode: 'UNREF_CAP' })
+      expect(snap.errorInfo).toEqual({ max: '1000 USDC' })
+    })
+
+    it('errorInfo yoksa ya da max bozuksa errorInfo null; ham alanlar sizmaz', async () => {
+      for (const info of [undefined, null, {}, { max: '' }, { max: 5 }, { max: '<b>1</b>' }, { max: 'USDC 1000' }, 'x', ['1000 USDC']]) {
+        expect((await run(TAVAN(info))).errorInfo, JSON.stringify(info)).toBeNull()
+      }
+      const snap = await run(TAVAN({ max: '1000 USDC', gizli: 'SIR' }, { baska: 'SIR' }))
+      expect(snap.errorInfo).toEqual({ max: '1000 USDC' })
+      expect(JSON.stringify(snap)).not.toContain('SIR')
+    })
+
+    it.each(['UNREF_COST', 'UNREF_PRICE_OFF', 'UNREF_BUY_PAUSED', 'UNREF_ACK'])('%s: errorInfo.max gecse bile errorInfo null', async (code) => {
+      const snap = await run(TAVAN({ max: '1000 USDC' }, { code }))
+      expect(snap).toMatchObject({ state: 'error', errorCode: code })
+      expect(snap.errorInfo).toBeNull()
+    })
+  })
+
   describe('AMOUNT_TOO_SMALL sayisal alanlari (errorInfo)', () => {
     const KUCUK = (over = {}) => ({
       success: false, code: 'AMOUNT_TOO_SMALL', feeAtoms: '1407872', feeDisplay: '1.41', feeUsd: '1.41', minAmountDisplay: '1.69', missingDisplay: '1.19', ...over,

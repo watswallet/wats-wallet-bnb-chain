@@ -43,7 +43,7 @@
             <svg data-issuer-diff-chevron class="w-3 h-3 transition-transform duration-200 ease-out motion-reduce:transition-none" :class="infoOpen ? 'rotate-180' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
         </button>
         <Transition name="issuer-sheet">
-            <IssuerInfoSheet v-if="infoOpen" :issuers="issuerIds" :networks="xNetworks" :lcx-networks="lcxNetworks" :selected="selected" @close="infoOpen = false" />
+            <IssuerInfoSheet v-if="infoOpen" :issuers="issuerIds" :networks="xNetworks" :lcx-networks="lcxNetworks" :lcx-unref="lcxUnref" :selected="selected" @close="infoOpen = false" />
         </Transition>
     </div>
 </template>
@@ -55,6 +55,7 @@ import { ALL_CHAINS } from '../../data/chains'
 import { isSameChainId } from '../../utils/vm'
 import { companyRows } from '../../utils/stocks/stockCompanies'
 import { isLcxIssuer, issuerDisplayName } from '../../utils/stocks/issuerNames'
+import { isUnreferencedRow } from '../../utils/tokenizedStocks'
 import IssuerLogo from './IssuerLogo.vue'
 import IssuerInfoSheet from './IssuerInfoSheet.vue'
 
@@ -100,6 +101,16 @@ const lcxNetworks = computed(() => {
             .map((r) => chainName(r.chainId))
             .filter(Boolean)
         out[o.issuer] = [...new Set(names)].join(', ')
+    }
+    return out
+})
+
+// LCX ihraccisi -> true: o ihraccinin secenek satiri referanssiz (Chainlink referansi yok); pencere yalniz o ihraccinin "nasil alinir" /
+// "borsa kapaliyken" hucrelerini referanssiz metne cevirir. Prototipsiz nesne (lcxNetworks ile ayni neden); pencere `Object.hasOwn` ile okur.
+const lcxUnref = computed(() => {
+    const out = Object.create(null)
+    for (const o of props.options) {
+        if (isLcxIssuer(o.issuer) && isUnreferencedRow(o.row)) out[o.issuer] = true
     }
     return out
 })

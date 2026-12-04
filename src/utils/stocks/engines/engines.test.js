@@ -30,10 +30,12 @@ describe('errors.js', () => {
     expect(isEngineCode('FOO')).toBe(false)
     expect(isEngineCode(undefined)).toBe(false)
   })
-  it('LCX (RWA) kodlari: yedi yeni kod, kume kapali; pancake ve CoW kod kumeleri degismez', () => {
+  it('LCX (RWA) kodlari: 14 kod (9 + bes UNREF_*), kume kapali; pancake ve CoW kod kumeleri degismez', () => {
     expect([...LCX_ERROR_CODES]).toEqual([
-      'REF_PRICE_OFF', 'NO_REFERENCE_PRICE', 'INSUFFICIENT_LIQUIDITY', 'RWA_EXCLUDED', 'ISSUER_MISMATCH', 'LCX_UNAVAILABLE', 'LCX_TX_REJECTED',
+      'REF_PRICE_OFF', 'REF_PRICE_OFF_CLOSED', 'NO_REFERENCE_PRICE', 'INSUFFICIENT_LIQUIDITY', 'RWA_EXCLUDED', 'ISSUER_MISMATCH', 'LCX_UNAVAILABLE',
+      'LCX_TX_REJECTED', 'SLIPPAGE_LIMIT', 'UNREF_CAP', 'UNREF_PRICE_OFF', 'UNREF_COST', 'UNREF_BUY_PAUSED', 'UNREF_ACK',
     ])
+    expect(LCX_ERROR_CODES).toHaveLength(14)
     for (const k of LCX_ERROR_CODES) {
       expect(ENGINE_ERROR[k]).toBe(k)
       expect(isEngineCode(k)).toBe(true)

@@ -6,7 +6,7 @@
 // Bu dosya ham birime CEVIRME yapmaz; yalniz gosterim icin formatUnits kullanir.
 
 import { formatUnits } from 'ethers'
-import { stockKey, stockIssuerInfo } from '../tokenizedStocks'
+import { stockKey, stockIssuerInfo, isUnreferencedRow } from '../tokenizedStocks'
 import { unitPriceUsd, MULTIPLIER_ONE } from '../stockPricing'
 import { companyRows } from './stockCompanies'
 import { isAtlasPriced } from '../priceSource'
@@ -62,7 +62,8 @@ export function headerModel(entry, options = sameChainOptions(entry)) {
   if (!entry) return null
   const bstocks = options.find((row) => row.issuer === 'bstocks')
   const logoRow = options.find((row) => row.image) ?? entry
-  return { name: (bstocks ?? entry).name, ticker: entry.underlying, logoRow }
+  // Dayanagi olmayan (referanssiz LCX) satirda `underlying` null: ticker sembole duser (ekran `ticker.slice(0, 1)` okur, null cokertirdi).
+  return { name: (bstocks ?? entry).name, ticker: entry.underlying || entry.symbol, logoRow }
 }
 
 const finiteOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -100,15 +101,21 @@ export function rowPriceUsd(row, record, multiplier) {
  * (kaynak 'atlas' VE 10 dk tazelik). Bayat 'atlas' ve 'coingecko' etiket DOGURMAZ (S5: ek
  * kaynak gorunurlugu yok). nowMs yalniz test icin.
  * LCX satiri: fiyat satirdan, kaynak 'lcx' (Chainlink referansi), `updatedAt` satirin priceUpdatedAt'i (unix saniye; yok -> null);
- * 24s degisim ve grafik bolen yok. Statik satirin ciktisi DEGISMEZ (`updatedAt` anahtari yok).
+ * 24s degisim ve grafik bolen yok. REFERANSSIZ LCX satirinda kaynak 'coingecko' (gorunen fiyat CoinGecko piyasa fiyatidir; ekran
+ * "CoinGecko" yazar, "Chainlink (LCX)" cikmaz), YALNIZ gosterilecek bir fiyat varken: fiyat yoksa (marketUsd yok ya da 30 dk'dan eski)
+ * kaynak null (gosterilmeyen fiyatin kaynagi yazilmaz; statik satirdaki "bayat fiyat etiket DOGURMAZ" kurali). Statik satirin ciktisi
+ * DEGISMEZ (`updatedAt` anahtari yok).
  */
 export function priceModel({ entry, record, multiplier, nowMs }) {
   if (!entry) return null
   if (isLcxRow(entry)) {
+    const priceUsd = rowPriceUsd(entry)
+    // Referanssiz satirin gorunen fiyati CoinGecko piyasa fiyatidir; fiyat yoksa etiket de yok.
+    const unrefSource = priceUsd === null ? null : 'coingecko'
     return {
-      priceUsd: rowPriceUsd(entry),
+      priceUsd,
       change24h: null,
-      priceSource: 'lcx',
+      priceSource: isUnreferencedRow(entry) ? unrefSource : 'lcx',
       chartDivisor: chartDivisor(entry, multiplier),
       updatedAt: finiteOrNull(entry.priceUpdatedAt),
     }

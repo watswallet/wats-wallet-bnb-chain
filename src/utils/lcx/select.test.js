@@ -240,11 +240,14 @@ describe('LCX_ENABLED bayragi (featureFlags.js)', () => {
         expect(await load()).toBe(false)
     })
 
-    it('.env.production bayragi ACIK, .env.development KAPALI yazar (degistirmek ayri bir insan commit i)', () => {
-        for (const [ad, beklenen] of [['.env.production', 'VITE_LCX_ENABLED=true'], ['.env.development', 'VITE_LCX_ENABLED=false']]) {
-            const metin = readFileSync(new URL('../../../' + ad, import.meta.url), 'utf8')
-            const satirlar = metin.split(/\r?\n/).filter((l) => l.startsWith('VITE_LCX_ENABLED'))
-            expect(satirlar, ad).toEqual([beklenen])
-        }
+    // Sahip karari 2026-11-22 (surum 1.10.4, yalniz LCX yayini): uretimde ACIK; gelistirme derlemesinde KAPALI kalir.
+    // Bayragi degistirmek yine ayri bir insan commit'idir: bu kilit her iki dosyada tek satir ve tam degeri sabitler.
+    it.each([
+        ['.env.production', 'VITE_LCX_ENABLED=true'],
+        ['.env.development', 'VITE_LCX_ENABLED=false'],
+    ])('%s bayragi tek satirda sabit yazar (%s)', (ad, beklenen) => {
+        const metin = readFileSync(new URL('../../../' + ad, import.meta.url), 'utf8')
+        const satirlar = metin.split(/\r?\n/).filter((l) => l.startsWith('VITE_LCX_ENABLED'))
+        expect(satirlar, ad).toEqual([beklenen])
     })
 })

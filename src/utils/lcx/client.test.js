@@ -141,6 +141,59 @@ describe('fetchLcxQuote', () => {
         }
     })
 
+    describe('v2 secenegi (referanssiz hisseler)', () => {
+        it('{ v2: true } -> POST {VITE_API_URL}/lcx/quote?v=2; govde yine YALNIZ 6 alan', async () => {
+            const fetchImpl = fetchOf(quoteOk())
+            const data = await fetchLcxQuote({ ...QUOTE_PARAMS, ekstra: 'sizmamali' }, { fetchImpl, v2: true })
+            expect(data).toEqual(quoteEthUsdc.data)
+            const [url, init] = fetchImpl.mock.calls[0]
+            expect(url).toBe('https://api.example.test/lcx/quote?v=2')
+            expect(init.method).toBe('POST')
+            expect(JSON.parse(init.body)).toEqual(QUOTE_PARAMS)
+            expect(Object.keys(JSON.parse(init.body)).sort()).toEqual([
+                'amountIn',
+                'chainId',
+                'kind',
+                'slippageBps',
+                'tokenIn',
+                'tokenOut',
+            ])
+        })
+
+        it('v2 yalniz tam true ile secilir: false, undefined, "true", 1 -> /lcx/quote (v2 yok)', async () => {
+            for (const v2 of [false, undefined, 'true', 1]) {
+                _resetLcxCaches()
+                const fetchImpl = fetchOf(quoteOk())
+                await fetchLcxQuote(QUOTE_PARAMS, { fetchImpl, v2 })
+                expect(fetchImpl.mock.calls[0][0], String(v2)).toBe('https://api.example.test/lcx/quote')
+            }
+        })
+
+        it('onbellek anahtari ayni: v1 sonra v2 (ya da tersi) ayni parametre -> fetchImpl bir kez', async () => {
+            const f1 = fetchOf(quoteOk())
+            const a = await fetchLcxQuote(QUOTE_PARAMS, { fetchImpl: f1 })
+            const b = await fetchLcxQuote(QUOTE_PARAMS, { fetchImpl: f1, v2: true })
+            expect(f1).toHaveBeenCalledTimes(1)
+            expect(b).toBe(a)
+
+            _resetLcxCaches()
+            const f2 = fetchOf(quoteOk())
+            const c = await fetchLcxQuote(QUOTE_PARAMS, { fetchImpl: f2, v2: true })
+            const d = await fetchLcxQuote(QUOTE_PARAMS, { fetchImpl: f2 })
+            expect(f2).toHaveBeenCalledTimes(1)
+            expect(d).toBe(c)
+        })
+
+        it('v2 teklifinin reddi (422 unref_cap) LcxRefusalError olarak details ile gecer', async () => {
+            const details = { maxUsd: 1000, fillsUpTo: '1000000000' }
+            const body = { success: false, code: 'unref_cap', details }
+            const err = await fetchLcxQuote(QUOTE_PARAMS, { fetchImpl: fetchOf(reply(422, body)), v2: true }).catch((e) => e)
+            expect(err).toBeInstanceOf(LcxRefusalError)
+            expect(err.code).toBe('unref_cap')
+            expect(err.details).toEqual(details)
+        })
+    })
+
     describe('ulasilamazlik -> LcxUnavailableError', () => {
         it('503 lcx_unavailable: reason sunucudan gecer', async () => {
             for (const reason of ['disabled', 'quota_exceeded', 'auth', 'upstream_5xx', 'timeout', 'network']) {
@@ -270,6 +323,16 @@ describe('fetchLcxQuote', () => {
             expect(err).toBeInstanceOf(LcxRefusalError)
             expect(err.code).toBe('off_peg')
             expect(err.details).toEqual(details)
+        })
+
+        it('422 below_tolerance: details.marketOpen false (falsy deger) kaybolmadan gecer (kapali piyasa metni bunu okur)', async () => {
+            const details = { refusalReason: 'below_tolerance', refDeviationBps: -109.93, marketOpen: false }
+            const body = { success: false, code: 'below_tolerance', details }
+            const err = await fetchLcxQuote(QUOTE_PARAMS, { fetchImpl: fetchOf(reply(422, body)) }).catch((e) => e)
+            expect(err).toBeInstanceOf(LcxRefusalError)
+            expect(err.code).toBe('below_tolerance')
+            expect(err.details).toEqual(details)
+            expect(err.details.marketOpen).toBe(false)
         })
 
         it.each([400, 409, 410, 422])('%i durumu RED sayilir', async (status) => {
@@ -756,19 +819,98 @@ describe('fetchLcxStocks', () => {
     }
     const body = (extra = {}) => ({ success: true, usEquitiesOpen: true, asOf: 1795100000000, rows: [ROW], ...extra })
 
-    it('GET {VITE_API_URL}/lcx/stocks (govde yok); 200 -> { usEquitiesOpen, asOf, rows } aynen', async () => {
+    it('GET {VITE_API_URL}/lcx/stocks?v=2 (govde yok); v2 olmayan 200 -> { usEquitiesOpen, asOf, rows, unref: null } satirlar aynen', async () => {
         const fetchImpl = fetchOf(reply(200, body()))
         const out = await fetchLcxStocks({ fetchImpl })
         const [url, init] = fetchImpl.mock.calls[0]
-        expect(url).toBe('https://api.example.test/lcx/stocks')
+        expect(url).toBe('https://api.example.test/lcx/stocks?v=2')
         expect(init.method).toBe('GET')
         expect(init.body).toBeUndefined()
-        expect(out).toEqual({ usEquitiesOpen: true, asOf: 1795100000000, rows: [ROW] })
+        expect(out).toEqual({ usEquitiesOpen: true, asOf: 1795100000000, rows: [ROW], unref: null })
     })
 
     it('usEquitiesOpen false ve bos satir listesi gecerli govdedir', async () => {
         const out = await fetchLcxStocks({ fetchImpl: fetchOf(reply(200, body({ usEquitiesOpen: false, rows: [] }))) })
-        expect(out).toEqual({ usEquitiesOpen: false, asOf: 1795100000000, rows: [] })
+        expect(out).toEqual({ usEquitiesOpen: false, asOf: 1795100000000, rows: [], unref: null })
+    })
+
+    describe('v2 govdesi (referanssiz hisseler)', () => {
+        const UNREF_CFG = { mode: 'on', capUsd: 1000, sellCapUsd: 0, maxSlippageBps: 200 }
+        // Sunucunun referanssiz satiri (server/utils/lcxUnreferenced.js buildUnreferencedRows): priceUsd null, referenced false.
+        const HIMSC = {
+            chainId: 8453,
+            address: '0xc10000000000000000000000000000000000c0de',
+            symbol: 'HIMSC',
+            name: 'Hims & Hers (Coinbase Tokenized Stocks)',
+            decimals: 8,
+            issuer: 'coinbase',
+            underlying: 'HIMS',
+            category: 'stocks',
+            priceUsd: null,
+            priceSource: null,
+            priceUpdatedAt: null,
+            marketHours: 'us_equities',
+            depthUsd: 48000,
+            referenced: false,
+            mode: 'full',
+            marketUsd: 15.34,
+            marketUpdatedAt: 1795361940,
+        }
+        const v2Body = (extra = {}) => ({
+            success: true,
+            v: 2,
+            usEquitiesOpen: false,
+            asOf: 1795362000000,
+            unreferenced: UNREF_CFG,
+            rows: [ROW, HIMSC],
+            ...extra,
+        })
+
+        it('v:2 ve gecerli unreferenced -> satirlar (referanssiz dahil) ve unref (normallestirilmis) doner', async () => {
+            const out = await fetchLcxStocks({ fetchImpl: fetchOf(reply(200, v2Body())) })
+            expect(out).toEqual({ usEquitiesOpen: false, asOf: 1795362000000, rows: [ROW, HIMSC], unref: UNREF_CFG })
+            expect(Object.isFrozen(out.unref)).toBe(true)
+        })
+
+        it('v:2 ve yalniz capUsd gecerli -> unref kalan alanlari null ile doner, satirlar korunur', async () => {
+            const out = await fetchLcxStocks({ fetchImpl: fetchOf(reply(200, v2Body({ unreferenced: { capUsd: 1000 } }))) })
+            expect(out.unref).toEqual({ mode: null, capUsd: 1000, sellCapUsd: null, maxSlippageBps: null })
+            expect(out.rows).toEqual([ROW, HIMSC])
+        })
+
+        it('v sayi 2 degilse (undefined, 1, 3, "2", true, null) eski bicim: unref null, referenced:false satir atilir', async () => {
+            for (const v of [undefined, 1, 3, '2', true, null]) {
+                const out = await fetchLcxStocks({ fetchImpl: fetchOf(reply(200, v2Body({ v }))) })
+                expect(out, String(v)).toEqual({ usEquitiesOpen: false, asOf: 1795362000000, rows: [ROW], unref: null })
+            }
+        })
+
+        it('bozuk unreferenced (yok, null, dizi, capUsd 0 / ondalik / dize / eksik) -> eski bicim: unref null, referanssiz satir atilir', async () => {
+            const bad = [undefined, null, [], 'x', {}, { capUsd: 0 }, { capUsd: -1 }, { capUsd: 1000.5 }, { capUsd: '1000' }, { mode: 'on' }]
+            for (const unreferenced of bad) {
+                const out = await fetchLcxStocks({ fetchImpl: fetchOf(reply(200, v2Body({ unreferenced }))) })
+                expect(out, JSON.stringify(unreferenced)).toEqual({ usEquitiesOpen: false, asOf: 1795362000000, rows: [ROW], unref: null })
+            }
+        })
+
+        it('eski bicimde yalniz referenced === false satir atilir: referenced yok / true / nesne olmayan satir kalir', async () => {
+            const kept = { ...ROW, referenced: true }
+            const noFlag = { ...ROW, symbol: 'TSLAD' }
+            const out = await fetchLcxStocks({ fetchImpl: fetchOf(reply(200, body({ rows: [kept, HIMSC, noFlag, null, 'x'] }))) })
+            expect(out.rows).toEqual([kept, noFlag, null, 'x'])
+            expect(out.unref).toBeNull()
+        })
+
+        it('v2 govdesinde de rows / usEquitiesOpen dogrulamasi gecerli (bozuksa LcxUnavailableError); bozuk asOf null olur', async () => {
+            await expect(fetchLcxStocks({ fetchImpl: fetchOf(reply(200, v2Body({ rows: 'x' }))) })).rejects.toMatchObject({
+                name: 'LcxUnavailableError',
+            })
+            await expect(fetchLcxStocks({ fetchImpl: fetchOf(reply(200, v2Body({ usEquitiesOpen: 'yes' }))) })).rejects.toMatchObject({
+                name: 'LcxUnavailableError',
+            })
+            const out = await fetchLcxStocks({ fetchImpl: fetchOf(reply(200, v2Body({ asOf: 'x' }))) })
+            expect(out.asOf).toBeNull()
+        })
     })
 
     it('asOf yoksa ya da sayi degilse null (eski sunucu)', async () => {

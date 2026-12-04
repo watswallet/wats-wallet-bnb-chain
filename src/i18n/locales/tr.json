@@ -1413,6 +1413,7 @@
       "retry": "Yeniden dene",
       "atsBlocked": "ATS ücreti karşılanamıyor",
       "confirmImpact": "Fiyat etkisini onayla",
+      "confirmUnref": "Devam için kutuyu işaretleyin",
       "useMin": "En az tutarı gir",
       "useBalance": "Tutarı bakiyeye eşitle"
     },
@@ -1539,12 +1540,19 @@
       "SWAP_REVERTED": "Takas zincirde gerçekleşmedi (fiyat değişmiş olabilir), tekrar dene. Ağ ücreti alınmış olabilir.",
       "CHAIN_UNSUPPORTED": "Bu işlem desteklenmiyor",
       "REF_PRICE_OFF": "Fiyat referans fiyattan %1'den fazla kötü. Daha küçük bir tutar deneyin ya da sonra tekrar deneyin.",
+      "REF_PRICE_OFF_CLOSED": "Borsa kapalı. Fiyat son kapanışa göre ölçülüyor ve şu an %1'den fazla uzakta. Borsa açılınca tekrar deneyin.",
       "NO_REFERENCE_PRICE": "Bu hisse için şu an referans fiyat yok, işlem durduruldu.",
       "INSUFFICIENT_LIQUIDITY": "Bu tutar için likidite yetersiz.",
       "RWA_EXCLUDED": "Bu hisse şu an işlem görmüyor.",
       "ISSUER_MISMATCH": "Hisse bilgileri eşleşmedi, güvenlik için işlem durduruldu.",
       "LCX_UNAVAILABLE": "Hisse alım-satımı geçici olarak kullanılamıyor. Daha sonra tekrar deneyin.",
-      "LCX_TX_REJECTED": "İşlem güvenlik kontrolünden geçmedi, gönderilmedi."
+      "LCX_TX_REJECTED": "İşlem güvenlik kontrolünden geçmedi, gönderilmedi.",
+      "SLIPPAGE_LIMIT": "Kayma toleransı %20'nin üzerinde. Bu hisse en fazla %20 kaymayla işlem görür; Takas ayarlarından düşürün.",
+      "UNREF_CAP": "Bu tutar bu hisse için işlem başı sınırın üstünde. Daha küçük bir tutar deneyin.",
+      "UNREF_PRICE_OFF": "Havuz fiyatı ile piyasa fiyatı şu an uyuşmuyor. Daha küçük bir tutar deneyin ya da daha sonra tekrar deneyin.",
+      "UNREF_COST": "Bu işlemin toplam maliyeti çok yüksek. Daha küçük bir tutar deneyin.",
+      "UNREF_BUY_PAUSED": "Bu hissenin alımı şu an durduruldu. Satış çalışıyor.",
+      "UNREF_ACK": "Önce uyarıyı okuyup onaylayın."
     }
   },
   "atsSale": {
@@ -1601,6 +1609,7 @@
     "unsupportedChainDesc": "Bu ağda takas yapılamıyor. Devam etmek için desteklenen bir ağa geçin.",
     "quoteFailed": "Teklif alınamadı",
     "quoteFailedDesc": "Teklif isteği başarısız oldu. Bağlantınızı kontrol edip tekrar deneyin.",
+    "poweredByLcx": "LCX DEX ile",
     "lcx": {
       "belowTolerance": "Bu çevrim şu an adil fiyattan uzak. Daha küçük bir tutar deneyin.",
       "offPeg": "Alacağınız coin şu an 1 dolardan belirgin şekilde sapmış; çevrim durduruldu.",
@@ -2152,6 +2161,19 @@
     "label": "Ağ seçimi",
     "single": "Ağ: {network}"
   },
+  "stockUnref": {
+    "badge": "Referans fiyat yok",
+    "sellOnly": "Yalnız satış",
+    "body": "Bu hissenin bağımsız bir referans fiyatı yok. Cüzdan her teklifi yalnızca tokenin kendi piyasa fiyatıyla (CoinGecko) karşılaştırır ve her alımı {cap} ile sınırlar. Bu piyasa gerçek hisse fiyatından uzaklaşmışsa, örneğin hafta sonu, cüzdan bunu göremez.",
+    "bodySell": "Bu hissenin bağımsız bir referans fiyatı yok. Cüzdan her teklifi yalnızca tokenin kendi piyasa fiyatıyla (CoinGecko) karşılaştırır. Satış engellenmez; fiyat bu piyasa fiyatından uzaksa uyarılırsınız. Bu piyasa gerçek hisse fiyatından uzaklaşmışsa, örneğin hafta sonu, cüzdan bunu göremez.",
+    "ack": "Anladım: bu hissenin bağımsız referans fiyatı yok.",
+    "marketPrice": "Piyasa fiyatı (CoinGecko)",
+    "marketGap": "Piyasa fiyatına göre fark: {pct}",
+    "warn": {
+      "price": "Bu fiyat piyasa fiyatından uzak ya da pahalı. Yine de satabilirsiniz; önce tutarı kontrol edin.",
+      "noMarket": "Piyasa fiyatı şu an kontrol edilemedi."
+    }
+  },
   "stockIssuer": {
     "bstocks": "bStocks",
     "xstocks": "xStocks",
@@ -2193,12 +2215,14 @@
         "how": {
           "bstocks": "Anında alınır ve satılır",
           "xstocks": "Emir verirsin, eşleşince tamamlanır. En fazla 30 dk sürer",
-          "lcx": "LCX Liberty DEX'te alınıp satılır. Her fiyat Chainlink referans fiyatıyla karşılaştırılır (en fazla %1 kötü)."
+          "lcx": "LCX Liberty DEX'te alınıp satılır. Her fiyat Chainlink referans fiyatıyla karşılaştırılır (en fazla %1 kötü).",
+          "lcxUnref": "LCX Liberty DEX'te alınıp satılır. Bu hissenin Chainlink referans fiyatı yok; her teklif tokenin piyasa fiyatıyla (CoinGecko) karşılaştırılır ve her alım sınırlıdır."
         },
         "closed": {
           "bstocks": "7/24 açık. Fiyat gerçek fiyattan biraz sapabilir",
           "xstocks": "Alım kapalı, satış açık",
-          "lcx": "ABD borsası kapalıyken de işlem yapılabilir; referans son kapanış fiyatıdır."
+          "lcx": "ABD borsası kapalıyken de işlem yapılabilir; referans son kapanış fiyatıdır.",
+          "lcxUnref": "ABD borsası kapalıyken de işlem yapılabilir; ancak tokenin fiyatı hissenin son kapanışından uzaklaşabilir ve cüzdan bunu göremez."
         }
       },
       "networksFallback": "Ethereum, BNB Smart Chain veya Arbitrum One",

@@ -1,7 +1,7 @@
 {
   "name": "wats_wallet",
   "type": "module",
-  "version": "1.10.3",
+  "version": "1.10.4",
   "private": true,
   "scripts": {
     "dev": "vite",

@@ -128,6 +128,7 @@ describe('Home.vue (SSR) - bayrak KAPALI: ag cipleri', () => {
         const { html } = await renderHome()
 
         expect(html).not.toContain('data-stock-chip')
+        expect(html).not.toContain('data-chain-select') // acilir liste de yok
     })
 })
 

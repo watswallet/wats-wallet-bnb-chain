@@ -43,6 +43,80 @@ describe('rememberRwaQuote / recallRwaQuote', () => {
         expect(recallRwaQuote('q_1', T0).issuer).toBe('coinbase')
     })
 
+    describe('unref (referanssiz hisse kaydi, Gorev 14)', () => {
+        const UNREF = Object.freeze({
+            capUsd: 1000,
+            side: 'buy',
+            quoteId: 'q_49b1d75f30bb455265da1d8748fa2f20',
+            amountIn: '2000000',
+            amountOut: '513279',
+            minOut: '510712',
+            slippageBps: 50,
+        })
+
+        it('unref nesnesi gider-gelir esit', () => {
+            rememberRwaQuote('q_1', { ...INFO, unref: { ...UNREF } }, T0)
+            expect(recallRwaQuote('q_1', T0 + 1)).toEqual({ ...INFO, unref: UNREF })
+        })
+
+        it('yazimdan sonra cagiranin unref nesnesini degistirmek bellegi etkilemez (yazimda derin kopya)', () => {
+            const unref = { ...UNREF }
+            rememberRwaQuote('q_1', { ...INFO, unref }, T0)
+            unref.capUsd = 999999
+            unref.amountOut = '1'
+            expect(recallRwaQuote('q_1', T0).unref).toEqual(UNREF)
+        })
+
+        it('recall ciktisindaki unref nesnesini degistirmek bellegi etkilemez (okumada derin kopya)', () => {
+            rememberRwaQuote('q_1', { ...INFO, unref: { ...UNREF } }, T0)
+            const first = recallRwaQuote('q_1', T0)
+            first.unref.capUsd = 999999
+            first.unref.minOut = '1'
+            const second = recallRwaQuote('q_1', T0)
+            expect(second.unref).toEqual(UNREF)
+            expect(second.unref).not.toBe(first.unref)
+        })
+
+        it('donmus unref nesnesi de kopyalanir ve hata atmaz', () => {
+            rememberRwaQuote('q_1', Object.freeze({ ...INFO, unref: UNREF }), T0)
+            const out = recallRwaQuote('q_1', T0)
+            expect(out.unref).toEqual(UNREF)
+            expect(Object.isFrozen(out.unref)).toBe(false)
+        })
+
+        it('unref yoksa kayitta unref anahtari DOGMAZ', () => {
+            rememberRwaQuote('q_1', INFO, T0)
+            const out = recallRwaQuote('q_1', T0)
+            expect(Object.hasOwn(out, 'unref')).toBe(false)
+            expect(out).toEqual(INFO)
+        })
+
+        // Final inceleme cli-money-2: referanssiz kayit, ayni canli quoteId unref'siz yeniden yazilinca sessizce referansli rejime DUSMEZ.
+        it('canli kayitta unref varken ayni quoteId unref siz yeniden yazilir: unref KORUNUR, diger alanlar ve omur yenilenir', () => {
+            rememberRwaQuote('q_1', { ...INFO, unref: { ...UNREF } }, T0)
+            rememberRwaQuote('q_1', { ...INFO, issuer: 'ondo' }, T0 + 100_000)
+            const out = recallRwaQuote('q_1', T0 + 200_000)
+            expect(out).toEqual({ ...INFO, issuer: 'ondo', unref: UNREF })
+            // Korunan unref de kopyadir: okunani degistirmek bellegi etkilemez.
+            out.unref.minOut = '1'
+            expect(recallRwaQuote('q_1', T0 + 200_000).unref).toEqual(UNREF)
+        })
+
+        it('yeni yazim kendi unref ini tasiyorsa o kazanir (en yeni sayilir)', () => {
+            rememberRwaQuote('q_1', { ...INFO, unref: { ...UNREF } }, T0)
+            rememberRwaQuote('q_1', { ...INFO, unref: { ...UNREF, capUsd: 500 } }, T0 + 1)
+            expect(recallRwaQuote('q_1', T0 + 2).unref).toEqual({ ...UNREF, capUsd: 500 })
+        })
+
+        it('suresi dolmus kayit canli sayilmaz: unref siz yeni yazim eski unref i TASIMAZ', () => {
+            rememberRwaQuote('q_1', { ...INFO, unref: { ...UNREF } }, T0)
+            rememberRwaQuote('q_1', INFO, T0 + 130_001)
+            const out = recallRwaQuote('q_1', T0 + 130_002)
+            expect(Object.hasOwn(out, 'unref')).toBe(false)
+            expect(out).toEqual(INFO)
+        })
+    })
+
     it('omur: tam 130000 ms yasinda hala var, 130001 ms de yok (ve silinir)', () => {
         rememberRwaQuote('q_1', INFO, T0)
         expect(recallRwaQuote('q_1', T0 + 130_000)).toEqual(INFO)

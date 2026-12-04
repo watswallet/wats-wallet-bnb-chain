@@ -733,6 +733,114 @@ describe('SWAP RWA: kapali basarisizlik', () => {
     })
 })
 
+// KAYMA SINIRI IPUCU: LCX en fazla %20 (2000 bps) kayma kabul eder. Kullanicinin Takas ekranindaki kayma ayari bunu asarsa hisse yurutmesi
+// "hizmet kullanilamiyor" (LCX_UNAVAILABLE) yerine LCX_SLIPPAGE_LIMIT doner. Karar lcxStockExecRoute'ta, imzaci kararindan SONRA, teklif kaydindan
+// ve kapidan ONCE verilir: build / kapi / imza yok. YALNIZ hisse yolu; genel takas degismez (background.lcxQuote.test.js).
+describe('SWAP RWA: kayma siniri ipucu (LCX_SLIPPAGE_LIMIT)', () => {
+    const LIMIT = { error: 'LCX_SLIPPAGE_LIMIT', code: 'LCX_SLIPPAGE_LIMIT' }
+    const UNAVAILABLE = { error: 'LCX_UNAVAILABLE', code: 'LCX_UNAVAILABLE' }
+
+    it.each(['normal', 'ats'])('14. SWAP, kayma 25 (%s): LCX_SLIPPAGE_LIMIT; kapi, build, bakiye okumasi ve imza yok, kart yok', async (mode) => {
+        await boot()
+        const q = await seeded('buy')
+
+        const res = await bg.call(swapMsg({ mode, slippage: 25, lcxQuote: q }))
+
+        expect(res).toEqual(LIMIT)
+        expectStoppedBeforeBuildAndGate()
+        expect(h.balance).not.toHaveBeenCalled()
+        expect(h.providerCall).not.toHaveBeenCalled()
+        await settle()
+        expect(cards()).toHaveLength(0)
+    })
+
+    it.each(['buy', 'sell', 'nativeBuy', 'sellNative'])('14b. her yon (%s), kayma 25 (dizge) ve 50: LCX_SLIPPAGE_LIMIT; build ve imza yok', async (dir) => {
+        await boot()
+        const q = await seeded(dir)
+
+        for (const slippage of ['25', 50, 20.01]) {
+            const res = await bg.call(swapMsg({ dir, slippage, lcxQuote: q }))
+            expect(res, String(slippage)).toEqual(LIMIT)
+        }
+
+        expectStoppedBeforeBuildAndGate()
+    })
+
+    it('14c. karar teklif kaydindan ONCE: kayit yokken bile (servis isci yeni) LCX_SLIPPAGE_LIMIT, LCX_REQUOTE degil', async () => {
+        await boot()
+        const q = await seeded('buy', { skipRecord: true })
+
+        const res = await bg.call(swapMsg({ slippage: 25, lcxQuote: q }))
+
+        expect(res).toEqual(LIMIT)
+        expectStoppedBeforeBuildAndGate()
+    })
+
+    it('14d. ATS_SWAP_FEE_QUOTE, kayma 25: { success: false, error, code }; quoteAts cagrilmaz, build / kapi / imza yok', async () => {
+        await boot()
+        const q = await seeded('buy')
+
+        const res = await bg.call(feeMsg({ slippage: 25, lcxQuote: q }))
+
+        expect(res).toEqual({ success: false, ...LIMIT })
+        expect(h.quoteAts).not.toHaveBeenCalled()
+        expectStoppedBeforeBuildAndGate()
+    })
+
+    it('14e. kayma tam 20 (sinir dahil): normal yol; build istenir, takas gider', async () => {
+        await boot()
+        const q = await seeded('buy')
+
+        const res = await bg.call(swapMsg({ slippage: 20, lcxQuote: q }))
+
+        expect(res.success).toBe(true)
+        expect(h.buildMock).toHaveBeenCalledTimes(1)
+        expect(h.issuerGate).toHaveBeenCalledWith({ issuer: 'coinbase' })
+        expect(h.sendTx).toHaveBeenCalled()
+    })
+
+    it('14f. kayma 0, negatif ya da sayi degil: LCX_UNAVAILABLE (kayma ipucu degil); build ve imza yok', async () => {
+        await boot()
+        const q = await seeded('buy')
+
+        for (const slippage of [0, -5, 'abc', '', NaN, 'Infinity', Infinity, null, undefined, [25]]) {
+            const res = await bg.call(swapMsg({ slippage, lcxQuote: q }))
+            expect(res, String(slippage)).toEqual(UNAVAILABLE)
+        }
+
+        expectStoppedBeforeBuildAndGate()
+    })
+
+    it('14g. Gizli Hesap imzacisi + kayma 25: LCX_UNAVAILABLE (SWAP ve ATS ucret teklifi); Gizli Hesap tan LCX e hicbir sey gitmez', async () => {
+        await boot(GIZLI, { privacyFlag: 'false' })
+        expect(bg.localStore.active_account.key).toBe(GIZLI.key)
+        const q = await seeded('buy')
+
+        const swapRes = await bg.call(swapMsg({ slippage: 25, lcxQuote: q }))
+        const feeRes = await bg.call(feeMsg({ slippage: 25, lcxQuote: q }))
+
+        expect(swapRes).toEqual(UNAVAILABLE)
+        expect(feeRes).toEqual({ success: false, ...UNAVAILABLE })
+        expectStoppedBeforeBuildAndGate()
+        expect(h.quoteAts).not.toHaveBeenCalled()
+        expect(h.stocksMock).not.toHaveBeenCalled()
+    })
+
+    it('14h. bayrak kapali + kayma 25: LCX_UNAVAILABLE (bugunku gibi); build, depo okumasi ve kapi yok', async () => {
+        flag.on = false
+        await boot()
+        const q = rwaQuote('buy')
+
+        const swapRes = await bg.call(swapMsg({ slippage: 25, lcxQuote: q }))
+        const feeRes = await bg.call(feeMsg({ slippage: 25, lcxQuote: q }))
+
+        expect(swapRes).toEqual(UNAVAILABLE)
+        expect(feeRes).toEqual({ success: false, ...UNAVAILABLE })
+        expectStoppedBeforeBuildAndGate()
+        expect(rowReads()).toHaveLength(0)
+    })
+})
+
 describe('SWAP: genel takasta LCX hissesi (R7)', () => {
     it('R7a. lcxKind yok + cikti LCX hissesi, servis isci yeni kalkmis (satirlar yalniz depoda) -> LCX_REFUSED use_rwa; hicbir sey yurutulmez', async () => {
         await boot()

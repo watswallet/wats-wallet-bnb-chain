@@ -7,9 +7,14 @@
 // - CUZDANIN AKTIF AGI DEGISMEZ (kullanici karari 2026-10-23): ihracci degisince hedef satir baska
 //   zincirde olsa bile `applyNetworkChange` CAGRILMAZ; yalniz `selected_token_ref` hedef satira yazilir.
 //   Teklif, bakiye ve emir hissenin zincirinden calisir (StockTrade ag kilidi yok).
-// - ILK ALIM KAPISI (Task 45, K34, K35): `eligibility` + `side` verilirse `options` Al'da YALNIZ uygun ihraccilari, Sat'ta
-//   HEPSINI sunar (tutulan uygun olmayan hisse Sat'ta kaybolmaz). Yan etki YOK: yalniz sunum suzgeci; `pick` bu listeden
-//   calistigi icin Al'da uygun olmayan ihracciya gecemez. Uygun kardese giris uzlastirmasi `pickBuyRow` ile yapilir.
+// - ILK ALIM KAPISI (Task 45, K34, K35): `eligibility` + `side` verilirse `options` Al'da YALNIZ uygun ihraccilari sunar, Sat'ta
+//   uygunluk suzgeci uygulanmaz (tutulan uygun olmayan hisse Sat'ta kaybolmaz; `sell_only` kurali asagida). Yan etki YOK: yalniz
+//   sunum suzgeci; `pick` bu listeden calistigi icin Al'da uygun olmayan ihracciya gecemez. Uygun kardese giris uzlastirmasi
+//   `pickBuyRow` ile yapilir.
+// - `sell_only` SATIR (referanssiz, alimi kapali; final inceleme cli-catalog-engine-2 karari, K5): Al'da HICBIR zaman ihracci secenegi ya da
+//   ag satiri degildir (secili satir olsa bile). Sat'ta (ve `side` verilmediginde) YALNIZ secili satirsa secenek / ag satiridir: sahip ona
+//   Hisseler listesinden ulasir (orada tutuldugu icin listelenir); tutulmayan `sell_only` kardes Sat'ta da sunulmaz. `pick` / `pickChain`
+//   gorunen listeden calistigi icin gizli satira gecemez; `pickBuyRow` `sell_only` satiri her durumda reddeder.
 // - `selected_token_ref` (+ `selected_token_id`) hedef satira yazilir ve `onSwitched`
 //   ({ issuer, row, payToken }) atesler: ekran tutari, teklifi ve odeme tokenini sifirlar
 //   (mevcut `setSide` kalibi). payToken hedef zincirin varsayilanidir (`defaultPayToken`).
@@ -17,7 +22,7 @@ import { computed, toValue } from 'vue'
 import { networkStore } from '../store/network'
 import { cryptoStore } from '../store/crypto'
 import { LCX_ENABLED, XSTOCKS_ENABLED } from '../utils/featureFlags'
-import { stockEntry } from '../utils/tokenizedStocks'
+import { isSellOnlyRow, stockEntry } from '../utils/tokenizedStocks'
 import { issuerOptions, companyRows } from '../utils/stocks/stockCompanies'
 import { sameChainOptions } from '../utils/stocks/stockDetailModel'
 import { defaultPayToken } from '../utils/stockTrade'
@@ -59,6 +64,14 @@ export function useIssuerSwitch({ onSwitched, xstocksEnabled = XSTOCKS_ENABLED, 
   // `available`: o ihraccinin ayni hisse icin bu agda satiri var; yoksa secenek gorunur ama PASIF (row = issuerOptions satiri).
   // Pasif secenek yalniz bStocks / xStocks'tur (statik satir secili iken baska agdaki karsiligi); LCX ihraccilari ve LCX satiri
   // secili iken hicbir secenek pasif degildir: issuerOptions LCX icin yalniz ayni agdaki satirlari verir.
+  // `sell_only` satir (referanssiz, alimi kapali) Al'da secenek de, ag de olamaz; Sat'ta (ya da `side` verilmediginde) yalniz SECILI satirsa
+  // gorunur (bkz. SOZLESME). Satir kimligi zincir + adresle (kucuk harf) karsilastirilir: `sameRow` hem secili satir denetiminin
+  // (isCurrentRow) hem giris uzlastirmasinin (pickBuyRow) TEK kuralidir; eksik satir hicbir satirla ayni degildir.
+  const sameRow = (a, b) => Boolean(a) && Boolean(b)
+    && Number(a.chainId) === Number(b.chainId) && a.address.toLowerCase() === b.address.toLowerCase()
+  const buySide = () => typeof side === 'function' && side() === 'buy'
+  const isCurrentRow = (row) => sameRow(row, currentEntry.value)
+  const hiddenSellOnly = (row) => isSellOnlyRow(row) && (buySide() || !isCurrentRow(row))
   const allOptions = computed(() => {
     const cur = currentEntry.value
     return issuerOptions(cur, {
@@ -70,10 +83,11 @@ export function useIssuerSwitch({ onSwitched, xstocksEnabled = XSTOCKS_ENABLED, 
         ? companyRows(cur.underlying, { xstocksEnabled, lcxEnabled }).find((r) => r.issuer === o.issuer && Number(r.chainId) === Number(cur.chainId))
         : null
       return { ...o, available: Boolean(same) }
-    })
+    }).filter((o) => !hiddenSellOnly(o.row))
   })
   const eligible = (issuer) => Boolean(eligibility) && toValue(eligibility.ready ?? true) !== false && eligibility.isAvailable(issuer)
-  // Al'da yalniz uygun ihracci, Sat'ta HEPSI (K34, K35). Piyasa kilidi ve piyasa satiri suzulmemis listeden okunur.
+  // Al'da yalniz uygun ihracci; Sat'ta uygunluk suzgeci yok (K34, K35; `sell_only` kurali allOptions'ta). Piyasa kilidi ve piyasa satiri
+  // uygunluk suzgecinden gecmemis listeden okunur.
   const options = computed(() => (eligibility && side && side() === 'buy' ? allOptions.value.filter((o) => eligible(o.issuer)) : allOptions.value))
   // Secili hissenin AYNI sirket + AYNI zincirdeki tum ihracci satirlari (giris uzlastirmasi ve "Al sunulabilir mi" icin).
   const sameRows = computed(() => sameChainOptions(currentEntry.value, { xstocksEnabled, lcxEnabled }))
@@ -99,7 +113,7 @@ export function useIssuerSwitch({ onSwitched, xstocksEnabled = XSTOCKS_ENABLED, 
   const chainRows = computed(() => {
     const cur = currentEntry.value
     if (!cur) return []
-    return companyRows(cur.underlying, { xstocksEnabled, lcxEnabled }).filter((r) => r.issuer === cur.issuer)
+    return companyRows(cur.underlying, { xstocksEnabled, lcxEnabled }).filter((r) => r.issuer === cur.issuer && !hiddenSellOnly(r))
   })
   const chain = computed(() => (currentEntry.value ? Number(currentEntry.value.chainId) : null))
 
@@ -140,14 +154,13 @@ export function useIssuerSwitch({ onSwitched, xstocksEnabled = XSTOCKS_ENABLED, 
    * Giris uzlastirmasi (PE21): secili satiri AYNI sirket + AYNI zincirdeki uygun kardese (offerable.buyRowFor secer) cevirir.
    * `commit` ile AYNI yazim ve olay (cuzdanin aktif agi DEGISMEZ). `pick` DEGIL: `pick` `options`'tan arar ve `options` Al'da
    * zaten uygun olanlara suzuludur; satira bu listenin disindan ulasmak icin bu islev vardir. Kardes yalniz `sameRows`'tan
-   * (katalog) kabul edilir; baska sirketin / agin satiri reddedilir.
+   * (katalog) kabul edilir; baska sirketin / agin satiri reddedilir; `sell_only` satir da reddedilir (alim satiri olamaz).
    * @returns {{ok:true, changed:true, row:object}|{ok:false, reason:'unknown-row'}}
    */
   function pickBuyRow(row) {
     const cur = currentEntry.value
-    const same = (a, b) => a.address.toLowerCase() === b.address.toLowerCase() && Number(a.chainId) === Number(b.chainId)
-    const known = row && cur ? sameRows.value.find((r) => same(r, row)) : null
-    if (!known || same(known, cur)) return { ok: false, reason: 'unknown-row' }
+    const known = row && cur ? sameRows.value.find((r) => sameRow(r, row)) : null
+    if (!known || isSellOnlyRow(known) || sameRow(known, cur)) return { ok: false, reason: 'unknown-row' }
     commit(known)
     return { ok: true, changed: true, row: known }
   }

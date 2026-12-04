@@ -19,9 +19,10 @@
             <template v-else>
                 <div class="px-4 pb-20 flex-1 flex flex-col gap-4 overflow-y-auto custom-scrollbar">
                     <div class="flex items-center gap-3">
-                        <!-- Hisse logosu + ag rozeti: Hisseler listesindeki satirla AYNI kaynak (sunucu `image`, tokenLogo) ve ayni duzen. -->
+                        <!-- Hisse logosu + ag rozeti, Hisseler listesiyle ayni duzen. Gorsel: once satirin kendi gorseli (bStocks katalogu, LCX logo tablosu),
+                             sonra sunucu kaydinin gorseli; yuklenemeyen adres tekrar denenmez, harf yer tutucusu kalir. -->
                         <div class="relative min-w-10 h-10 rounded-full bg-slate-100 dark:bg-zinc-800 flex items-center justify-center border border-slate-200 dark:border-white/5">
-                            <img v-if="stockLogo" data-stock-logo :src="stockLogo" :alt="stock.name" class="rounded-full w-9 h-9" @error="stockImage = null">
+                            <img v-if="stockLogo" data-stock-logo :src="stockLogo" :alt="stock.name" class="rounded-full w-9 h-9" @error="failedLogo = stockLogo">
                             <span v-else data-stock-logo-placeholder class="text-sm font-bold text-slate-500 dark:text-zinc-400">{{ stock.symbol.charAt(0) }}</span>
                             <div data-stock-chain-logo class="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-white dark:bg-zinc-900 p-[1.5px] border border-slate-200 dark:border-white/10 shadow-sm">
                                 <img :src="chainLogo(stock.chainId)" :alt="stockChain?.name ?? ''" class="w-full h-full rounded-full">
@@ -31,6 +32,7 @@
                             <div class="flex items-center gap-2">
                                 <span class="font-bold">{{ stock.symbol }}</span>
                                 <span v-if="issuerInfo" class="text-[9px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 px-1.5 py-0.5 rounded uppercase tracking-wider">{{ $t(issuerInfo.badgeKey) }}</span>
+                                <span v-if="unrefBadge" :data-stock-unref-badge="unrefBadge.kind" class="text-[9px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 px-1.5 py-0.5 rounded uppercase tracking-wider">{{ $t(unrefBadge.key) }}</span>
                             </div>
                             <span class="text-xs text-slate-500 dark:text-zinc-400">{{ stock.name }}</span>
                             <!-- K38: salt okunur "Ne sahip oluyorsun?" karti; yalniz yerel ref'i acar (mesaj, depo, sayfa degisimi yok). -->
@@ -159,12 +161,18 @@
                         <div class="flex justify-between gap-2"><span class="text-slate-500 dark:text-zinc-400">{{ $t(rows.primary.labelKey) }}</span><span class="font-semibold">{{ rows.primary.value }}</span></div>
                         <div class="flex justify-between gap-2"><span class="text-slate-500 dark:text-zinc-400">{{ $t(rows.minimum.labelKey) }}</span><span>{{ rows.minimum.value }}</span></div>
                         <div class="flex justify-between gap-2"><span class="text-slate-500 dark:text-zinc-400">{{ $t('stockTrade.quote.unitPrice') }}</span><span>{{ rows.unitPrice }}</span></div>
-                        <div class="flex justify-between gap-2"><span class="text-slate-500 dark:text-zinc-400">{{ $t('stockTrade.quote.reference') }}</span><span>{{ rows.reference }}</span></div>
+                        <div v-if="!unrefCard" class="flex justify-between gap-2"><span class="text-slate-500 dark:text-zinc-400">{{ $t('stockTrade.quote.reference') }}</span><span>{{ rows.reference }}</span></div>
+                        <!-- Referanssiz hisse: LCX referansi yok; korumanin kendi karsilastirdigi piyasa fiyati (CoinGecko) ve fark gosterilir, satimda uyarilar amber satirdir. -->
+                        <template v-if="unrefCard">
+                            <div data-trade-market-price class="flex justify-between gap-2"><span class="text-slate-500 dark:text-zinc-400">{{ $t('stockUnref.marketPrice') }}</span><span>{{ unrefCard.marketText }}</span></div>
+                            <p data-trade-market-gap class="text-xs text-slate-500 dark:text-zinc-400">{{ $t('stockUnref.marketGap', { pct: unrefCard.gapText }) }}</p>
+                            <p v-for="key in unrefCard.warnKeys" :key="key" data-trade-unref-warn class="text-xs text-amber-600 dark:text-amber-400">{{ $t(key) }}</p>
+                        </template>
                         <p v-if="rows.networkFee" data-trade-network-fee class="text-xs text-slate-500 dark:text-zinc-400">{{ $t(rows.networkFee.key, rows.networkFee.params) }}</p>
                         <div v-if="rows.feeWarning" data-trade-fee-warning class="rounded-2xl border border-amber-300/50 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-300">{{ $t(rows.feeWarning.key, rows.feeWarning.params) }}<template v-if="rows.feeWarning.extraKey">{{ " " + $t(rows.feeWarning.extraKey) }}</template></div>
                         <div v-if="rows.priceImpact" data-trade-price-impact class="flex justify-between gap-2"><span class="text-slate-500 dark:text-zinc-400">{{ $t('stockTrade.quote.priceImpact') }}</span><span>{{ impactText }}</span></div>
                         <!-- Referans farki BILGIDIR (bStocks: |fark| >= %2 sari uyari, kilit yok). -->
-                        <p v-if="rows.gap" :data-trade-gap-warn="rows.gapWarn ? '' : undefined" class="text-xs" :class="rows.gapWarn ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-zinc-400'">{{ $t(rows.gapWarn ? 'stockTrade.quote.gapWarn' : rows.gap.key, { pct: rows.gap.pct }) }}</p>
+                        <p v-if="rows.gap && !unrefCard" :data-trade-gap-warn="rows.gapWarn ? '' : undefined" class="text-xs" :class="rows.gapWarn ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-zinc-400'">{{ $t(rows.gapWarn ? 'stockTrade.quote.gapWarn' : rows.gap.key, { pct: rows.gap.pct }) }}</p>
                         <div v-if="rows.fees.length" class="border-t border-slate-100 dark:border-white/5 pt-2 flex flex-col gap-1 text-xs">
                             <span class="font-semibold text-slate-500 dark:text-zinc-400">{{ $t('stockTrade.quote.fees') }}</span>
                             <div v-for="fee in rows.fees" :key="fee.labelKey" class="flex justify-between gap-2"><span class="text-slate-500 dark:text-zinc-400">{{ $t(fee.labelKey) }}</span><span>{{ fee.usd }}</span></div>
@@ -198,6 +206,15 @@
                     <button v-else-if="showAtsHint" data-trade-ats-hint class="self-start text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer" @click="buyAtsFromApprove">{{ $t('stockTrade.atsFee.prepare') }}</button>
                     <!-- bStocks: ATS ucret karti ana ekranda (onay adimi yok) + fiyat etkisi onay kutusu (>%5). -->
                     <StockAtsFeeCard v-if="showAtsCard" :ats="gates.ats" @onboard="gates.startOnboarding" />
+                    <!-- Referanssiz hisse: uyari ve onay kutusu. Onay durumu kapidadir (chain:hisse:yon anahtarli, teklif yenilenince silinmez); kutu ona dogrudan baglidir. -->
+                    <div v-if="gates.unref" data-trade-unref class="rounded-2xl border border-amber-300/50 bg-amber-50 dark:bg-amber-500/10 p-3">
+                        <p data-trade-unref-title class="text-xs font-bold text-amber-700 dark:text-amber-400">{{ $t('stockUnref.badge') }}</p>
+                        <p data-trade-unref-body class="mt-1 text-[11px] text-amber-700/80 dark:text-amber-400/80 leading-relaxed">{{ $t(unrefBodySell ? 'stockUnref.bodySell' : 'stockUnref.body', { cap: unrefCapText }) }}</p>
+                        <label class="mt-2 flex items-center gap-2 cursor-pointer">
+                            <input v-model="gates.unrefAck" data-trade-unref-ack type="checkbox" class="accent-amber-600">
+                            <span class="text-xs font-bold text-amber-800 dark:text-amber-300">{{ $t('stockUnref.ack') }}</span>
+                        </label>
+                    </div>
                     <div v-if="gates.priceImpactHigh" data-trade-impact class="rounded-2xl border border-amber-300/50 bg-amber-50 dark:bg-amber-500/10 p-3">
                         <p class="text-xs font-bold text-amber-700 dark:text-amber-400">{{ $t('swap.priceImpactTitle') }}</p>
                         <p class="mt-1 text-[11px] text-amber-700/80 dark:text-amber-400/80 leading-relaxed">{{ $t('swap.priceImpactBody') }}</p>
@@ -230,6 +247,8 @@
             :ats-blocked="gates.atsBlocked"
             :ats-op-count="gates.ats.opCount"
             :ats-total="gates.ats.totalAtsCost"
+            :unref="gates.unref"
+            :unref-ack="gates.unrefAck"
             @close="onConfirmClose"
             @expired="onConfirmExpired"
             @placed="onConfirmPlaced"
@@ -325,7 +344,8 @@ import StockGateBand from './StockGateBand.vue'
 import StockCardSheet from './StockCardSheet.vue'
 import { pageStore } from '../../store/pageStore'
 import { privacyStore } from '../../store/privacy'
-import { stockEntry, stockIssuerInfo } from '../../utils/tokenizedStocks'
+import { isSellOnlyRow, lcxUnrefConfig, stockEntry, stockIssuerInfo } from '../../utils/tokenizedStocks'
+import { unrefBadgeOf, unrefCapText as unrefCapTextOf, unrefCardOf } from '../../utils/stocks/unrefView'
 import { engineFor, tradeEnabledFor, lcxReplyCode } from '../../utils/stocks/engines'
 import { quoteReferenceUsd, referenceSourceOf } from '../../utils/stocks/tradeReference'
 import { cowErrorKey, isCowCode } from '../../utils/cow/errors'
@@ -377,7 +397,13 @@ const referenceSource = computed(() => referenceSourceOf(stock.value))
 const refPrice = ref(null)
 const refSettled = ref(referenceSourceOf(stock.value) !== 'server') // sunucudan okunan referansta (bStocks) ilk teklif referans cevaplanmadan istenmez
 let logoSeq = 0
-const stockLogo = computed(() => tokenLogo({ image: stockImage.value }, null))
+// Baslik logosu: satirin kendi gorseli once (bStocks katalogu, LCX logo tablosu), sunucu kaydi sonra (StockDetail ile ayni sira).
+// Yuklenemeyen adres (@error) bir daha denenmez: bas harfli yer tutucu.
+const failedLogo = ref(null)
+const stockLogo = computed(() => {
+    const src = tokenLogo({ image: stock.value?.image ?? stockImage.value }, null)
+    return src === failedLogo.value ? null : src
+})
 // Odeme cipi logosu (sablonda payTokenForAvatar): stable = CoinGecko gorseli + (ag, adres) paketli dosya / Trust Wallet adayi; native = agin native
 // logosu; hicbiri yuklenemezse notr monogram (cip hep logolu).
 async function loadStockLogo() {
@@ -416,7 +442,8 @@ const privacy = privacyStore()
 const side = ref(page.tradeSide === 'sell' ? 'sell' : 'buy')
 page.tradeSide = null
 const amount = ref('')
-const payTokens = computed(() => (stock.value && engine.value ? engine.value.payTokens(stock.value.chainId) : []))
+// Satir ikinci arguman: referanssiz LCX satirinda motor native odemeyi listeden cikarir (arka plan native'i zaten reddeder).
+const payTokens = computed(() => (stock.value && engine.value ? engine.value.payTokens(stock.value.chainId, stock.value) : []))
 const payToken = ref(payTokens.value[0] ?? null)
 const activeAccount = ref(null)
 const accountReady = computed(() => Boolean(activeAccount.value?.address))
@@ -491,7 +518,7 @@ const marketBlocked = computed(() => issuerSwitch.blocked && side.value === 'buy
 const stockGate = reactive(useStockGate(() => (stock.value && side.value === 'buy' ? stock.value.issuer : null)))
 const stockGateOpen = computed(() => gateAllows(stockGate.state))
 const gateCta = computed(() => gateCtaOf(stockGate))
-const quoteEnabled = computed(() => Boolean(stock.value) && accountReady.value && quoteGate.value && refSettled.value && !marketBlocked.value && stockGateOpen.value)
+const quoteEnabled = computed(() => Boolean(stock.value) && accountReady.value && quoteGate.value && refSettled.value && !marketBlocked.value && stockGateOpen.value && !(side.value === 'buy' && isSellOnlyRow(stock.value)))
 // Katman acikken otomatik yenileme KAPALI: eski sayilarla imza yolu olmasin (katman suresi kendi kapanir).
 // Teklifi motor verir (xStocks COW_QUOTE, bStocks SWAP_QUOTE); yanit sekli ortaktir. Yenileme motorun expiresAt'inda (bStocks 30 sn).
 const quote = reactive(useCowQuote({ request, enabled: quoteEnabled, visible: () => visible.value && !confirmOpen.value && !approveOpen.value, send: (message) => engine.value.quote(message) }))
@@ -500,6 +527,18 @@ const quote = reactive(useCowQuote({ request, enabled: quoteEnabled, visible: ()
 watch(() => (referenceSource.value === 'quote' ? quoteReferenceUsd(quote.result) : undefined), (usd) => { if (usd !== undefined) refPrice.value = usd }, { immediate: true })
 // Motora bagli ek kapilar (ATS ucreti: usesAts olan motorlar; fiyat etkisi onayi: bStocks); xStocks icin hep null.
 const gates = reactive(useStockEngineGates({ engine, quote, account: activeAccount }))
+// Referanssiz hisse (ozellik A, spec 5.4): baslik rozeti satirdan, kart bolumu ve tavan metni teklifin `display.unref` blogundan (gates.unref).
+// Tavan sayisi katalogdaki liste ayarindan, yoksa teklifin pozitif capUsd'sinden; ikisi de yoksa bos (metinde sayi uydurulmaz).
+const unrefBadge = computed(() => unrefBadgeOf(stock.value))
+const unrefCard = computed(() => (gates.unref ? unrefCardOf({ unref: gates.unref, display: display.value, locale: locale.value }) : null))
+// Liste ayari modul degiskenidir (reaktif DEGIL): hesaplanan ONCE reaktif `gates.unref`i okur, boylece her yeni teklifte yeniden hesaplanir.
+const unrefCapText = computed(() => {
+    const quoteUnref = gates.unref
+    return unrefCapTextOf(lcxUnrefConfig()?.capUsd ?? (quoteUnref?.capUsd > 0 ? quoteUnref.capUsd : null), display.value, locale.value)
+})
+// Bildirim govdesi: satimda alim tavani cumlesi yok (tavan satim icin gecmez, sell_only satirda Al sekmesi bile gizli); alimda da tavan sayisi
+// bilinmiyorsa bos sayili cumle yazilmaz, ayni tavansiz metin gosterilir.
+const unrefBodySell = computed(() => gates.unref?.side === 'sell' || unrefCapText.value === '')
 // Yaris: ayna "acik" derken teklif, ATS ucret teklifi ya da onay STOCK_GATE donerse (ulke / hesap / acil durdurma arada degisti)
 // bant yeniden sorulur. immediate: SSR testinde (onMounted -> onServerPrefetch) ilk degerlendirmede de tetiklensin.
 watch(() => quote.state === 'locked' && quote.lockReason === 'STOCK_GATE', (is) => { if (is) stockGate.refresh() }, { immediate: true })
@@ -609,7 +648,7 @@ const atsLcxErrorKey = computed(() => {
     return errorKeyOf(lcxReplyCode({ code, lcxCode: gates.ats.lcxCode }))
 })
 // LCX likidite tavani: INSUFFICIENT_LIQUIDITY + motorun hazir "en fazla" metni (useCowQuote dogrular); yoksa null.
-const liquidityMax = computed(() => (quote.state === 'error' && quote.errorCode === 'INSUFFICIENT_LIQUIDITY' ? quote.errorInfo?.max ?? null : null))
+const liquidityMax = computed(() => (quote.state === 'error' && (quote.errorCode === 'INSUFFICIENT_LIQUIDITY' || quote.errorCode === 'UNREF_CAP') ? quote.errorInfo?.max ?? null : null))
 const atsFeeText = computed(() => fmtAts(atsFeeTotal.value))
 const atsRequiredText = computed(() => fmtAts(requiredAts.value))
 // Eksik ATS: gereken / mevcut / eksik (Number degerlerinden, gereken yukari mevcut asagi yuvarlanir). Kurulamazsa eski 'gerekli' satiri.
@@ -634,6 +673,7 @@ const primaryText = computed(() => {
     if (r === 'ats-blocked' && gates.ats.errorCode === 'STOCK_GATE') return t(gateCta.value.labelKey ?? GATE_CTA_CHECKING_KEY)
     if (r === 'ats-blocked' && atsLcxErrorKey.value) return t('stockTrade.btn.unavailable')
     if (r === 'ats-insufficient' || r === 'ats-blocked') return t('stockTrade.btn.atsBlocked')
+    if (r === 'unref-ack') return t('stockTrade.btn.confirmUnref')
     if (r === 'price-impact') return t('stockTrade.btn.confirmImpact')
     if (r.startsWith('lock-')) return t('stockTrade.btn.locked')
     return t('stockTrade.btn.unavailable')
@@ -808,12 +848,13 @@ function setSide(next) {
 
 // GIRIS UZLASTIRMASI (PE21): YALNIZ Al'a girerken. Secili satirin ihraccisi uygun degilse AYNI sirket + AYNI zincirdeki uygun kardese
 // gecilir (pickBuyRow; cuzdan agi DEGISMEZ, teklif / tutar / odeme tokeni onSwitched ile sifirlanir), kardes yoksa Sat'a dusulur (olu uc yok).
+// `sell_only` satir (alimi kapali) ihraccisi uygun olsa da alim satiri sayilmaz: ayni yol (uygun full kardes, yoksa Sat).
 // Cagri yerleri: setSide('buy') ve ilk ready (entryReconcile). Ulke ekran acikken degisirse TEKRARLANMAZ: ekran kullaniciyi atmaz.
 function reconcileBuyEntry() {
     if (side.value !== 'buy' || !eligibilityReady.value) return
     const ref = crypto.selected_token_ref
     const current = ref ? stockEntry(ref.chainId, ref.address) : null
-    if (!current || issuerAvailable(current.issuer)) return
+    if (!current || (issuerAvailable(current.issuer) && !isSellOnlyRow(current))) return
     const sibling = buyRowFor(issuerSwitch.sameRows, current, issuerAvailable)
     if (sibling) {
         issuerSwitch.pickBuyRow(sibling)

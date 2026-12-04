@@ -438,21 +438,11 @@
            Kopruye YONLENDIREN hicbir sey YOK -- iki ihracci da koprulenemez
            (utils/bridge.js, bridge/bridgeFrom.vue listeden zaten eliyor). -->
       <div v-if="gorunenSekme === 'stocks'" class="flex-1 relative flex flex-col" :class="sekmeGiris">
-        <!-- AG CIPLERI (yalniz stockGroupedOn iken, yani xStocks ya da LCX bayragi acik VE gizli mod kapali): listeyi suzer, aktif agi DEGISTIRMEZ. -->
-        <div v-if="stockGroupedOn && stocksAvailable" data-stock-chips class="flex gap-2 px-4 pt-4 overflow-x-auto">
-          <button
-            v-for="chip in stockChips"
-            :key="chip"
-            type="button"
-            data-stock-chip
-            :aria-pressed="chip === stockChipSelected ? 'true' : 'false'"
-            @click="stockChipChoice = chip"
-            class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-            :class="chip === stockChipSelected ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-300' : 'text-slate-500 hover:text-slate-800 dark:text-zinc-500 dark:hover:text-zinc-300'"
-          >
-            <img v-if="chip !== STOCK_CHIP_ALL" :src="getChainLogo(chip)" :alt="chainNameOf(chip)" class="w-4 h-4 rounded-full object-contain">
-            <span>{{ chip === STOCK_CHIP_ALL ? $t('home.stocksAll') : chainNameOf(chip) }}</span>
-          </button>
+        <!-- AG SECIMI (yalniz stockGroupedOn iken, yani xStocks ya da LCX bayragi acik VE gizli mod kapali): ACILIR LISTE
+             (ChainSelect). 9 aga kadar cip eklenti penceresine sigmiyor, yatay kaydirma cubugu cikariyordu. Listeyi suzer,
+             aktif agi DEGISTIRMEZ. -->
+        <div v-if="stockGroupedOn && stocksAvailable" data-stock-chips class="px-4 pt-4">
+          <ChainSelect :options="stockChipOptions" :selected="stockChipSelected" :label="$t('stockChain.label')" @pick="stockChipChoice = $event" />
         </div>
         <div class="px-4 pt-4 pb-2 space-y-1">
           <template v-for="group in visibleStockGroups" :key="group.chainId">
@@ -488,6 +478,7 @@
                     <template v-if="stockGroupedOn">
                       <span v-if="companyBalanceLabel(stock)" data-stock-balance class="ml-1">&middot; {{ companyBalanceLabel(stock) }}</span>
                     </template>
+                    <span v-if="stockUnrefBadge(stock)" :data-stock-unref-badge="stockUnrefBadge(stock).kind" class="ml-1.5 text-[9px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 px-1.5 py-0.5 rounded uppercase tracking-wider">{{ $t(stockUnrefBadge(stock).key) }}</span>
                   </span>
                 </div>
               </div>
@@ -606,6 +597,7 @@ import { getJettonWalletAddress } from '../utils/ton/jettonAddress'
 import { getJettonBalance } from '../utils/ton/jettonBalance'
 import { hideLogolessZero } from '../utils/tokenLogoState'
 import TokenAvatar from './TokenAvatar.vue'
+import ChainSelect from './stocks/ChainSelect.vue'
 import CountingText from './motion/CountingText.vue'
 import OdometerNumber from './motion/OdometerNumber.vue'
 import { createFirstLoadGate } from '../utils/firstLoadGate'
@@ -619,6 +611,7 @@ import { XSTOCKS_ENABLED, PRIVATE_SWAP_BRIDGE, SOLANA_ENABLED, LCX_ENABLED } fro
 import { stocksByChain, stockEntry, stockKey } from '../utils/tokenizedStocks'
 import { STOCK_CHIP_ALL, stockChipIds, initialStockChip, filterStockGroups, collectStockIds, loadGroupBalances, ownedRows, planSeed, stockPriceText, companyBalanceText, companyValueOf, syncLcxStockRows, UNKNOWN_TEXT } from '../utils/stocksTab'
 import { mergeGroupRows, pickRepresentative } from '../utils/stocks/stockCompanies'
+import { unrefBadgeOf } from '../utils/stocks/unrefView'
 import { isAtlasPriced } from '../utils/priceSource'
 import { useStocksRefresh } from '../utils/stocksRefresh'
 // ILK ALIM KAPISI (K34, K35): Hisseler LISTESI yalniz uygun ihraccilari (ve ELDE tutulan hisseyi) gosterir.
@@ -932,6 +925,10 @@ const stockChipChoice = computed({
   set: (v) => { page.stockChip = v },
 })
 const stockChips = computed(() => stockChipIds(listedGroups.value))
+// ChainSelect secenekleri: sira cip sirasidir (Tumu, Ethereum, BSC, Arbitrum, ...); Tumu'nde logo yok.
+const stockChipOptions = computed(() => stockChips.value.map((chip) => (chip === STOCK_CHIP_ALL
+  ? { value: chip, label: t('home.stocksAll'), logo: null }
+  : { value: chip, label: chainNameOf(chip), logo: chainLogo(chip) })))
 const stockChipSelected = computed(() => {
   const choice = stockChipChoice.value ?? initialStockChip(listedGroups.value, network.currentNetwork?.chainId)
   return stockChips.value.includes(choice) ? choice : STOCK_CHIP_ALL
@@ -1577,6 +1574,9 @@ const stockValueOf = () => companyValueOf({
   multiplierOf: stockMultiplierOf,
 })
 const companyRepresentative = (company) => pickRepresentative(company, stockValueOf())
+// Referanssiz satir etiketi (ozellik A, spec 5.4): SATIR duzeyinde, sirket satirinin temsilcisinden okunur (grup basligi, ihracci / ag
+// secici ve Varliklar satirlarinda yok). Referansli / statik temsilcide null.
+const stockUnrefBadge = (company) => unrefBadgeOf(companyRepresentative(company))
 
 // Satir logosu: bStocks katalog gorseli; xStocks icin sunucu fiyat kaydindaki CoinGecko `image`
 // nesnesi (logo katalogda tutulmaz: ihracci kullanim sartlari md. 6). Hicbiri yoksa null:

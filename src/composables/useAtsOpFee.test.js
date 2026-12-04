@@ -456,7 +456,7 @@ describe('STOCK_GATE kodu ATS engel kartina DUSMEZ (Task 18)', () => {
 // kartina dusurur ve kullaniciya ATS'te bir sorun varmis gibi gosterir. Islem YINE ENGELLI kalir (ready false, ucret null: kapali yon);
 // yalniz yanlis etiket verilmez. Kod `errorCode`, LCX'in red kodu `lcxCode` olarak disari verilir; metni ekran cizer.
 describe('LCX_* kodlari ATS engel kartina DUSMEZ (Task 8)', () => {
-  const LCX_KODLARI = ['LCX_REFUSED', 'LCX_UNAVAILABLE', 'LCX_REQUOTE', 'LCX_QUOTE_MISMATCH', 'LCX_TX_MISMATCH']
+  const LCX_KODLARI = ['LCX_REFUSED', 'LCX_UNAVAILABLE', 'LCX_REQUOTE', 'LCX_QUOTE_MISMATCH', 'LCX_TX_MISMATCH', 'LCX_UNREF_CAP', 'LCX_UNREF_ACK']
 
   it.each(LCX_KODLARI)('%s: karar BOS, errorCode disari verilir, teklif hazir degil (kapali yon)', async (code) => {
     chrome.runtime.sendMessage.mockResolvedValue({ success: false, error: code, code })

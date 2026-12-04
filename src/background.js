@@ -44,10 +44,11 @@ import { lcxEligible, lcxKindFor, toLcxToken, slippageToBps } from './utils/lcx/
 import { fetchLcxQuote, fetchLcxStablecoins, fetchLcxBuild, evictLcxQuote, LcxUnavailableError, LcxRefusalError } from './utils/lcx/client'
 import { lcxSwapData } from './utils/lcx/mapQuote'
 import { lcxPayToken } from './utils/lcx/payTokens'
-import { hydrateLcxStockRows, refreshLcxStockRows } from './utils/lcx/stockRows'
+import { hydrateLcxStockRows, refreshLcxStockRows, LCX_STOCK_REFRESH_MAX_AGE_MS } from './utils/lcx/stockRows'
 import { rememberRwaQuote, recallRwaQuote } from './utils/lcx/rwaQuoteMemory'
 import { verifyLcxSwapTx, approvalTargetFor, LCX_ROUTERS, LCX_NATIVE } from './utils/lcx/routerGuard'
 import { assertLcxQuoteMatches, buildLcxCalls, toLcxExecError, lcxErrorBody, LcxExecError } from './utils/lcx/calls'
+import { admitUnrefQuote, checkUnrefExec } from './utils/lcx/unrefGuard'
 import { clampToDecimals, clampFloatDust } from './utils/swapValidation'
 import { getNativeSymbol } from './utils/nativeChainInfo'
 import { payloadTouchesPrivate } from './utils/privacy/privateAddressScan'
@@ -3244,7 +3245,7 @@ async function swap(message, sender, sendResponse) {
   let rwa = null
   if (LCX_ENABLED) await ensureLcxStockRows()
   if (LCX_ENABLED || message.message?.lcxKind === 'rwa') {
-    const route = await lcxStockExecRoute(message.message, (issuer) => getStockGate().evaluateIssuer({ issuer }))
+    const route = await lcxStockExecRoute(message.message, (issuer) => getStockGate().evaluateIssuer({ issuer }), { signing: true })
     if (route?.body) return sendResponse(route.body)
     if (route?.gateReason) return sendResponse({ error: stockGateError(route.gateReason) })
     rwa = route?.rwa ?? null
@@ -3727,6 +3728,26 @@ async function lcxStockRowsStartup() {
 
 const lcxRefusedBody = (err) => ({ error: err.message, code: 'LCX_REFUSED', lcxCode: err.code, lcxDetails: err.details })
 const lcxUnavailableBody = () => lcxErrorBody(new LcxExecError('LCX_UNAVAILABLE'))
+
+// KAYMA SINIRI IPUCU (YALNIZ hisse yolu: rwaQuoteResponse ve lcxStockExecRoute). LCX en fazla %20 (select.js: 2000 bps) kayma kabul eder; Takas
+// ekranindaki kayma ayari (en fazla %50) bunu asarsa lcxEligible reddeder ve hisse yolu "hizmet kullanilamiyor" derdi: yanlis, hizmet acik, sorun
+// kullanicinin ayari. lcxEligible reddettiginde cagrilir ve yanit govdesini secer: DIGER kosullar (bayrak, imzaci, ag) kayma %20'deymis gibi saglaniyorsa
+// (lcxEligible ikinci kez, tavan kaymasiyla) VE kayma gercekten %20'nin ustundeyse LCX_SLIPPAGE_LIMIT; baska her durum LCX_UNAVAILABLE: bayrak kapali,
+// Gizli Hesap (lcxEligible kayma ne olursa olsun reddeder: Gizli Hesap'tan LCX'e dair hicbir ipucu cikmaz), LCX agi degil, kayma 0 / negatif / sayi degil.
+// Genel takas yolu (lcxQuoteResponse, prepareLcxSwap'in genel dali) bunu KULLANMAZ: orada kayma > %20 iken bugunku yonlendiriciye sessizce dusmek dogru.
+// Hicbir LCX istegi ve kapi sorusu yapmaz; saf karar.
+const LCX_MAX_SLIPPAGE_PERCENT = 20
+function lcxStockIneligibleBody({ privateSigner, chainId, slippage }) {
+  const pct = typeof slippage === 'number' || typeof slippage === 'string' ? Number(slippage) : NaN
+  if (
+    Number.isFinite(pct) && pct > LCX_MAX_SLIPPAGE_PERCENT &&
+    lcxEligible({ enabled: LCX_ENABLED, privateSigner, chainId, slippageBps: slippageToBps(LCX_MAX_SLIPPAGE_PERCENT) })
+  ) {
+    return lcxErrorBody(new LcxExecError('LCX_SLIPPAGE_LIMIT'))
+  }
+  return lcxUnavailableBody()
+}
+
 // lcxErrorBody yalniz LCX_TX_MISMATCH'e `field` yazar; hisse isteginde uyusmayan alan (stock | side | payToken | amount | slippage) da gider.
 const lcxMismatchBody = (err) => ({ ...lcxErrorBody(err), field: err.field })
 
@@ -3776,9 +3797,19 @@ function lcxRwaRequest({ chainId, inTokenAddress, outTokenAddress, amount, slipp
   return { side: derivedSide, stock, stockAddress, pay, tokenIn, tokenOut, amountIn: raw.toString(), inDecimals, outDecimals, slippageBps }
 }
 
-// RWA TEKLIFI. Sira: bayrak -> imzaci (Gizli Hesap: LCX'e HICBIR istek yok) -> istek dogrulamasi (lcxRwaRequest) -> ALIMDA ilk alim
+// RWA TEKLIFI. Sira: bayrak -> imzaci (Gizli Hesap: LCX'e HICBIR istek yok) -> kayma (LCX araligi disindaysa LCX_UNAVAILABLE; kullanicinin kaymasi
+// %20'nin ustundeyse LCX_SLIPPAGE_LIMIT, lcxStockIneligibleBody) -> istek dogrulamasi (lcxRwaRequest) -> ALIMDA ilk alim
 // kapisi (evaluateIssuer; ihracci katalog satirindan, LCX'e hicbir sey gitmeden) -> LCX teklifi -> teklifin ihraccisi katalog satirinin
-// ihraccisiyla ESLESMELI (esit degilse LCX_REFUSED issuer_mismatch: ayni adres baska ihracciyla etiketlenmis) -> quoteId kaydi.
+// ihraccisiyla ESLESMELI (esit degilse LCX_REFUSED issuer_mismatch: ayni adres baska ihracciyla etiketlenmis) -> REFERANSSIZ HISSE KURALI
+// (unrefGuard.js admitUnrefQuote: imza kurali, guard blogu, tavan; ret LCX_UNAVAILABLE / LCX_UNREF_CAP, kayit yok) -> quoteId kaydi.
+// REFERANSSIZ SATIR (`stock.referenced === false`) teklifi v2 isaretiyle ister (`{ v2: true }`); referansli satir TEK argumanli cagirir (bugunku yol).
+// BAYAT KATALOG (final inceleme cli-catalog-engine-1): depodaki satir hala referansli derken LCX referansi dusurmus olabilir; isaretsiz SATIS
+// (alinan token stable, native degil) LcxRefusalError no_reference_price ile reddedilirse ayni parametrelerle `{ v2: true }` TAM BIR KEZ istenir
+// ve ikinci cevap ilk cevapmis gibi islenir (asagidaki ihracci, guard ve kayit adimlari aynen). Ikinci cevabin reddi / ulasilamazligi bugunku
+// gibi doner. ALIM asla yeniden denenmez; v2 ile istenmis teklif de (dongu yok). Ayni redde Hisseler sekmesinin liste tazelemesi
+// (refreshLcxStockRows, 60 sn kurali) BEKLENMEDEN baslar ve hatasi yutulur: depodaki bayrak iyilesir. Gizli modda (activeIsPrivate) tazeleme yok.
+// Karar satira DEGIL cevabin kendisine bakar (imza kurali): referanssiz cevap gelen referansli satir da LCX_UNAVAILABLE'dir. `lcxSwapData` SAF
+// kalir (guard blogunu tasimaz); blok HAM `data`dan okunur ve pencereye yalniz `data.unref` gosterimi gider, karar ve kayit arka plandadir.
 // SATIS kapidan gecmez (acik kalir: eldeki hisse satilabilmeli). Donus daima bir yanit nesnesidir (null yok: yedek yol yok).
 // `askIssuerGate(issuer)` kapiyi ihracci kimligiyle sorar (getStockGate().evaluateIssuer): getStockGate() cagrisi kaynak kilidi geregi
 // YALNIZ edinme isleyicilerinin govdesinde yazilabilir (stockGateInvariants 5), bu yuzden sorucu isleyiciden ENJEKTE edilir.
@@ -3788,7 +3819,9 @@ async function rwaQuoteResponse(msg, askIssuerGate) {
   try {
     const account = await resolveAccount(msg)
     const privateSigner = Boolean(await isPrivateSigner(account))
-    if (!lcxEligible({ enabled: LCX_ENABLED, privateSigner, chainId, slippageBps: slippageToBps(slippage) })) return lcxUnavailableBody()
+    if (!lcxEligible({ enabled: LCX_ENABLED, privateSigner, chainId, slippageBps: slippageToBps(slippage) })) {
+      return lcxStockIneligibleBody({ privateSigner, chainId, slippage })
+    }
 
     let req
     try {
@@ -3797,22 +3830,47 @@ async function rwaQuoteResponse(msg, askIssuerGate) {
       if (err instanceof LcxExecError) return lcxMismatchBody(err)
       throw err
     }
-    const { side, stock, stockAddress, tokenIn, tokenOut, amountIn, inDecimals, outDecimals, slippageBps } = req
+    const { side, stock, stockAddress, pay, tokenIn, tokenOut, amountIn, inDecimals, outDecimals, slippageBps } = req
 
     if (side === 'buy') {
       const g = await gateVerdict(() => askIssuerGate(stock.issuer))
       if (!g.ok) return { error: stockGateError(g.reason) }
     }
 
-    const data = await fetchLcxQuote({ kind: 'rwa', chainId, tokenIn, tokenOut, amountIn, slippageBps })
+    const quoteParams = { kind: 'rwa', chainId, tokenIn, tokenOut, amountIn, slippageBps }
+    let data
+    if (stock.referenced === false) {
+      data = await fetchLcxQuote(quoteParams, { v2: true })
+    } else {
+      try {
+        data = await fetchLcxQuote(quoteParams)
+      } catch (err) {
+        // Bayat katalog (yukaridaki not): yalniz stable'a SATIS ve yalniz no_reference_price; baska her durum bugunku gibi.
+        const staleFlag = side === 'sell' && !pay.native && err instanceof LcxRefusalError && err.code === 'no_reference_price'
+        if (!staleFlag) throw err
+        // Tazeleme beklenmez; yas siniri Hisseler sekmesininkiyle ayni ortak sabit (stockRows.js LCX_STOCK_REFRESH_MAX_AGE_MS = 60 000 ms).
+        activeIsPrivate()
+          .then((priv) => (priv ? null : refreshLcxStockRows({ maxAgeMs: LCX_STOCK_REFRESH_MAX_AGE_MS })))
+          .catch(() => {})
+        data = await fetchLcxQuote(quoteParams, { v2: true })
+      }
+    }
     const swapData = lcxSwapData(data, {
       kind: 'rwa', chainId, tokenIn, tokenOut, amountIn, inDecimals, outDecimals,
       slippagePercent: slippage, slippageBps, nativeSymbol: getNativeSymbol(chainId),
     })
+    // Ihracci kontrolu guard kararindan ONCE: ayni adres baska ihracciyla etiketlenmisse kayit ve gosterim hic kurulmaz.
     if (swapData.lcxQuote.rwa.issuer !== stock.issuer) return lcxRefusedBody(new LcxRefusalError('issuer_mismatch'))
 
-    rememberRwaQuote(swapData.lcxQuote.quoteId, { issuer: stock.issuer, chainId, stock: stockAddress, side })
-    return { success: true, data: swapData }
+    // `req.pay` guvenilir odeme tablosundan (lcxPayToken) gelir: alimda GIRDI stable'i, satista CIKTI stable'i (satis tavani onun ondaligiyla).
+    const unref = admitUnrefQuote({ data, side, pay, amountIn, lcxQuote: swapData.lcxQuote })
+    if (unref?.ok === false) {
+      console.warn('lcx rwa quote unref refused', unref.code)
+      return lcxErrorBody(new LcxExecError(unref.code))
+    }
+
+    rememberRwaQuote(swapData.lcxQuote.quoteId, { issuer: stock.issuer, chainId, stock: stockAddress, side, ...(unref ? { unref: unref.record } : {}) })
+    return { success: true, data: unref ? { ...swapData, unref: unref.display } : swapData }
   } catch (err) {
     if (err instanceof LcxRefusalError) return lcxRefusedBody(err)
     if (err instanceof LcxUnavailableError) console.warn('lcx rwa quote unavailable', err.reason, err.field ?? '')
@@ -3839,14 +3897,20 @@ async function lcxStockQuoteResponse(msg, askIssuerGate) {
 // once ensureLcxStockRows ile yukler). `msg` bir nesnedir; kapi, depo ya da imzaci okumasi dahil baska hicbir hata DISARI SIZMAZ
 // (kapali: LCX_UNAVAILABLE). Donus:
 //   null          -> hisse istegi degil (lcxKind 'rwa' degil, taraflardan biri LCX hissesi degil): akis bugunku gibi surer
-//   { body }      -> yanit nesnesi: LCX_REFUSED(use_rwa) | LCX_UNAVAILABLE | LCX_QUOTE_MISMATCH (+field) | LCX_REQUOTE; cagiran gonderir
+//   { body }      -> yanit nesnesi: LCX_REFUSED(use_rwa) | LCX_UNAVAILABLE | LCX_SLIPPAGE_LIMIT | LCX_QUOTE_MISMATCH (+field) | LCX_REQUOTE | LCX_UNREF_CAP | LCX_UNREF_ACK; cagiran gonderir
 //   { gateReason }-> ilk alim kapisi reddi; cagiran kendi bicimiyle (STOCK_GATE:<neden>) gonderir
 //   { rwa }       -> lcxRwaRequest ciktisi (dogrulanmis istek); prepareLcxSwap'a gecirilir
-// Sira (hisse istegi): bayrak -> mesaj bicimi (lcxQuote, kind rwa) -> imzaci (Gizli Hesap: LCX'e HICBIR sey gitmez) -> istek
+// Sira (hisse istegi): bayrak -> mesaj bicimi (lcxQuote, kind rwa) -> imzaci (Gizli Hesap: LCX'e HICBIR sey gitmez) -> kayma (LCX araligi disi:
+// LCX_UNAVAILABLE; kullanicinin kaymasi %20'nin ustundeyse LCX_SLIPPAGE_LIMIT: kayit ve kapidan ONCE, LCX'e istek yok) -> istek
 // dogrulamasi (lcxRwaRequest: tek yer) -> TEKLIF KAYDI (quoteId; yoksa LCX_REQUOTE: kapi ATLANMAZ) -> kayit istekle eslesmeli
-// (chainId / stock / side) -> ALIMDA kapi, KAYITTAKI ihracciyla (teklif aninda katalog satirindan alinip LCX yanitiyla dogrulanan).
+// (chainId / stock / side) -> ALIMDA kapi, KAYITTAKI ihracciyla (teklif aninda katalog satirindan alinip LCX yanitiyla dogrulanan)
+// -> REFERANSSIZ KAYIT (kayitta `unref` ANAHTARI varsa, degeri ne olursa olsun: null / false / bozuk deger checkUnrefExec'te LCX_QUOTE_MISMATCH
+// field lcxQuote ile reddedilir, referansli rejime DUSMEZ; unrefGuard.js checkUnrefExec): penceredeki teklif kayitla bire bir esit mi, tavan, ve
+// YALNIZ IMZADA kullanicinin uyari onayi (`msg.unrefAck`). `signing` ucuncu arguman ({ signing = true }): SWAP `{ signing: true }`, ATS ucret teklifi
+// (imza uretmez) `{ signing: false }`; onayi yalniz LITERAL false atlar. Referansli kayitta `unrefAck` yok sayilir. Kapi onaydan ONCE sorulur
+// (kapali kullanici STOCK_GATE alir, onay istegi degil); kayit tuketilmez (130 sn icinde tekrar ayni sinirdadir).
 // SATIS kapidan gecmez (eldeki hisse satilabilmeli) ama kayit ister: teklif bu hizmet iscisinden cikmis olmali.
-async function lcxStockExecRoute(msg, askIssuerGate) {
+async function lcxStockExecRoute(msg, askIssuerGate, { signing = true } = {}) {
   const { chainId, inTokenAddress, outTokenAddress } = msg
   if (msg.lcxKind !== 'rwa') {
     // Genel takas (lcxKind yok): LCX hissesi genel motora ve genel LCX teklifine HIC gitmez (SWAP_QUOTE'taki use_rwa ile ayni).
@@ -3863,7 +3927,9 @@ async function lcxStockExecRoute(msg, askIssuerGate) {
 
     const account = await resolveAccount(msg)
     const privateSigner = Boolean(await isPrivateSigner(account))
-    if (!lcxEligible({ enabled: LCX_ENABLED, privateSigner, chainId, slippageBps: slippageToBps(msg.slippage) })) return { body: lcxUnavailableBody() }
+    if (!lcxEligible({ enabled: LCX_ENABLED, privateSigner, chainId, slippageBps: slippageToBps(msg.slippage) })) {
+      return { body: lcxStockIneligibleBody({ privateSigner, chainId, slippage: msg.slippage }) }
+    }
 
     let req
     try {
@@ -3882,6 +3948,13 @@ async function lcxStockExecRoute(msg, askIssuerGate) {
     if (req.side === 'buy') {
       const g = await gateVerdict(() => askIssuerGate(rec.issuer))
       if (!g.ok) return { gateReason: g.reason }
+    }
+
+    if (Object.hasOwn(rec, 'unref')) {
+      // `req` lcxRwaRequest'in CIKTISIDIR (side, amountIn, stockAddress, pay): pencerenin yazdigi degil, guvenilir tablodan turetilen istek.
+      const bad = checkUnrefExec({ record: rec.unref, chainId: rec.chainId, lcxQuote: msg.lcxQuote, req, unrefAck: msg.unrefAck, signing })
+      if (bad?.code === 'LCX_QUOTE_MISMATCH') return mismatch(bad.field)
+      if (bad) return { body: lcxErrorBody(new LcxExecError(bad.code)) }
     }
     return { rwa: req }
   } catch (err) {
@@ -6020,7 +6093,8 @@ async function atsSwapFeeQuote(message, sender, sendResponse) {
     let rwa = null
     if (LCX_ENABLED) await ensureLcxStockRows()
     if (LCX_ENABLED || message.message.lcxKind === 'rwa') {
-      const route = await lcxStockExecRoute(message.message, (issuer) => getStockGate().evaluateIssuer({ issuer }))
+      // Ucret teklifi imza uretmez: referanssiz kayitta onay istenmez (`signing: false`), kayit esitligi ve tavan yine gecerli.
+      const route = await lcxStockExecRoute(message.message, (issuer) => getStockGate().evaluateIssuer({ issuer }), { signing: false })
       if (route?.body) return sendResponse({ success: false, ...route.body })
       if (route?.gateReason) throw stockGateRefusal({ reason: route.gateReason })
       rwa = route?.rwa ?? null

@@ -143,7 +143,9 @@ export function issuerOptions(entry, { xstocksEnabled = XSTOCKS_ENABLED, lcxEnab
  * Hisseler sekmesi: BIR ag grubundaki satirlari sirket satirlarina birlestirir (TK5). Ayni zincirde
  * ayni dayanaga sahip satirlar tek sirkettir; baska zincirin satiri bu gruba KATILMAZ.
  * Sira: satirlarin ilk gorunme sirasi (bugunku grup sirasi korunur). `underlying`i olmayan satir
- * birlestirilmez, kendi satiri olur (sessiz yanlis eslesme yok).
+ * birlestirilmez, kendi satiri olur (sessiz yanlis eslesme yok): ADRESIYLE anahtarlanir (`<chainId>:@<adres kucuk harf>`),
+ * sembolle DEGIL; sembolu baska bir sirketin dayanagina esit olsa da ya da iki dayanaksiz satir ayni sembolu tasisa da
+ * birlesmez (final inceleme cli-catalog-engine-4). Gorunen ticker (ve `underlying` alani) sembol kalir.
  * @returns {CompanyRow[]}
  */
 export function mergeGroupRows(chainId, rows) {
@@ -153,7 +155,7 @@ export function mergeGroupRows(chainId, rows) {
   for (const row of rows) {
     if (!row || Number(row.chainId) !== Number(chainId)) continue
     const id = row.underlying || row.symbol
-    const key = `${Number(chainId)}:${id}`
+    const key = row.underlying ? `${Number(chainId)}:${id}` : `${Number(chainId)}:@${String(row.address).toLowerCase()}`
     const company = byKey.get(key)
     if (company) {
       if (!company.options.includes(row)) company.options.push(row)

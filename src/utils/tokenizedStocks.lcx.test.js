@@ -88,7 +88,12 @@ describe('toLcxStockRow', () => {
       address: '0xb2000000000000000000001e800a7f5189430cD0',
       decimals: 8,
       coingeckoId: null,
-      image: null,
+      // Gorev L1: logo tablosundaki gorsel (data/lcxStockLogos.json; bStocks katalogu ile ayni bicim).
+      image: {
+        large: 'https://coin-images.coingecko.com/coins/images/102178285/large/tsla-200.png?1789234081',
+        small: 'https://coin-images.coingecko.com/coins/images/102178285/small/tsla-200.png?1789234081',
+        thumb: 'https://coin-images.coingecko.com/coins/images/102178285/thumb/tsla-200.png?1789234081',
+      },
       isin: null,
       scaled: false,
       underlying: 'TSLA',

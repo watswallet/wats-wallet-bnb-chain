@@ -7,6 +7,10 @@
 //   build      200 { success: true, tx: { to, data, value }, approval: { target } | null }
 //   stablecoin 200 { success: true, chains: [{ chainId, coins: [{ address, symbol, decimals, currency }] }] }
 //   hisseler   200 { success: true, usEquitiesOpen, asOf, rows: [...] }   (GET /lcx/stocks; satir ayrintisi stockRows.js / tokenizedStocks.js)
+//              ?v=2: 200 { success: true, v: 2, usEquitiesOpen, asOf, unreferenced: { mode, capUsd, sellCapUsd, maxSlippageBps }, rows }
+//              (rows referanssiz satirlari da tasir: referenced:false, priceUsd:null). Istemci listeyi HEP ?v=2 ister; v2 gecerli
+//              sayilmazsa (eski sunucu, bozuk govde) bugunku bicim ayrilir ve referanssiz satir hic yuklenmez (fetchLcxStocks).
+//   teklif v2  POST /lcx/quote?v=2 (yalniz { v2: true } ile; govde ayni 6 alan): ayni basari bicimi, data.guard ile referanssiz rejim.
 //   red        400/409/410/422 { success: false, code, details }   (400: { code: 'bad_request', field })
 //   ulasilamaz 503 { success: false, code: 'lcx_unavailable', reason }   ve bizim IP limiter'imiz 429 (reason 'rate_limited')
 //
@@ -16,6 +20,7 @@
 //                          kullaniciya sebep gosterilir.
 // Beklenmeyen HER sey (baska durum kodu, JSON olmayan govde, success:true olmayan 200) yedege dusurur:
 // kapali basarisizlik, yani belirsizlikte LCX yolu secilmez.
+import { normalizeUnrefConfig } from './unrefConfig.js'
 
 // eklenti -> sunucu zaman asimi (Global Constraints). Sunucunun LCX'e karsi kendi 4 sn'si ayridir.
 const REQUEST_TIMEOUT_MS = 4000
@@ -188,12 +193,14 @@ export function evictLcxQuote(params) {
  * POST /lcx/quote. Govdeye YALNIZ bu alti alan girer (cagirandaki fazlalik sizmaz).
  * Donen `data` LCX'in ham `data`sidir (quote, stable teklifte stablecoin, rwa teklifinde rwa);
  * onbellekten gelen AYNI nesne olabilir: DEGISTIRILMEMELIDIR (lcxSwapData yalniz okur).
+ * `opts.v2 === true` (referanssiz satir) yolu /lcx/quote?v=2 yapar; govde ve onbellek anahtari aynidir. Yalniz tam `true` secer;
+ * satir bayragi yol secimidir, guvenlik siniri degil (karari sunucu siniflamasi ve arka plan imza kurali verir).
  * @param {{ kind: string, chainId: number, tokenIn: string, tokenOut: string, amountIn: string|bigint, slippageBps: number }} params
- * @param {{ fetchImpl?: typeof fetch, now?: () => number }} [opts]
+ * @param {{ fetchImpl?: typeof fetch, now?: () => number, v2?: boolean }} [opts]
  * @returns {Promise<object>} data
  * @throws {LcxUnavailableError|LcxRefusalError}
  */
-export async function fetchLcxQuote(params, { fetchImpl, now = Date.now } = {}) {
+export async function fetchLcxQuote(params, { fetchImpl, now = Date.now, v2 = false } = {}) {
     const { kind, chainId, tokenIn, tokenOut, slippageBps } = params
     const amountIn = typeof params.amountIn === 'bigint' ? params.amountIn.toString() : params.amountIn
     const key = quoteCacheKey(params)
@@ -201,7 +208,7 @@ export async function fetchLcxQuote(params, { fetchImpl, now = Date.now } = {}) 
     const cached = cacheGet(quoteCache, key, QUOTE_TTL_MS, now())
     if (cached !== undefined) return cached
 
-    const body = await call('/lcx/quote', {
+    const body = await call(v2 === true ? '/lcx/quote?v=2' : '/lcx/quote', {
         method: 'POST',
         body: { kind, chainId, tokenIn, tokenOut, amountIn, slippageBps },
         fetchImpl,
@@ -287,26 +294,33 @@ export async function fetchLcxStablecoins({ fetchImpl, now = Date.now } = {}) {
 }
 
 /**
- * GET /lcx/stocks -> { usEquitiesOpen, asOf, rows }. ONBELLEK YOK: tazelik ve tek-ucus karari stockRows.js'tedir.
+ * GET /lcx/stocks?v=2 -> { usEquitiesOpen, asOf, rows, unref }. ONBELLEK YOK: tazelik ve tek-ucus karari stockRows.js'tedir.
  * `rows` sunucunun HAM satirlaridir (icerik denetimi tokenizedStocks.toLcxStockRow'da); `asOf` sunucunun listeyi LCX'ten
  * yukledigi an (ms), sunucu vermediyse null. `usEquitiesOpen` bu ana kadar 24 saate dek bayat olabilir: asOf ile birlikte tutulur.
  * Bu uc icin bilincli RED yoktur: 4xx durumlari da LcxUnavailableError olur (LcxRefusalError DEGIL).
+ *
+ * V2 AYRIMI: liste HEP `?v=2` ile istenir. Yanit v2 sayilir ancak `body.v === 2` (sayi) VE `unreferenced` normallestirilebilirse
+ * (unrefConfig.js: duz nesne, capUsd > 0 tam sayi). O zaman `unref` ayar nesnesidir ve referanssiz satirlar `rows` icindedir.
+ * Aksi halde (eski sunucu, bozuk govde, 1.10.4'e ara katmanin sizdirdigi govde) bugunku bicim: `unref: null` ve `referenced === false`
+ * satirlar ATILIR; boylece katalogda referanssiz satir varsa `unref.capUsd` de vardir.
  * @param {{ fetchImpl?: typeof fetch }} [opts]
- * @returns {Promise<{ usEquitiesOpen: boolean, asOf: number|null, rows: object[] }>}
+ * @returns {Promise<{ usEquitiesOpen: boolean, asOf: number|null, rows: object[], unref: ReturnType<typeof normalizeUnrefConfig> }>}
  * @throws {LcxUnavailableError}
  */
 export async function fetchLcxStocks({ fetchImpl } = {}) {
     let body
     try {
-        body = await call('/lcx/stocks', { method: 'GET', fetchImpl })
+        body = await call('/lcx/stocks?v=2', { method: 'GET', fetchImpl })
     } catch (e) {
         if (e instanceof LcxRefusalError) throw new LcxUnavailableError('upstream_5xx')
         throw e
     }
     if (typeof body.usEquitiesOpen !== 'boolean' || !Array.isArray(body.rows)) throw new LcxUnavailableError('upstream_5xx')
+    const unref = body.v === 2 ? normalizeUnrefConfig(body.unreferenced) : null
     return {
         usEquitiesOpen: body.usEquitiesOpen,
         asOf: Number.isFinite(body.asOf) ? body.asOf : null,
-        rows: body.rows,
+        rows: unref === null ? body.rows.filter((row) => !(isObject(row) && row.referenced === false)) : body.rows,
+        unref,
     }
 }

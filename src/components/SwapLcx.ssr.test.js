@@ -143,7 +143,7 @@ afterEach(() => {
 })
 yanitlar = VARSAYILAN_YANITLAR()
 
-async function ciz({ inToken = CAKE, outToken = USDT, amount = 5, swapData = LCX_VERISI, chain = BSC_CHAIN, onCapture } = {}) {
+async function ciz({ inToken = CAKE, outToken = USDT, amount = 5, swapData = LCX_VERISI, chain = BSC_CHAIN, onCapture, locale = 'en' } = {}) {
     vi.stubGlobal('setInterval', zamanlayici)
     vi.stubGlobal('clearInterval', () => {})
     const stub = installChromeStub({
@@ -163,7 +163,7 @@ async function ciz({ inToken = CAKE, outToken = USDT, amount = 5, swapData = LCX
 
     const app = createApp(Swap)
     app.use(createTestPinia())
-    app.use(createTestI18n('en'))
+    app.use(createTestI18n(locale))
     networkStore().currentNetwork = chain
     pageStore().currentPage = 'swap'
     const crypto = cryptoStore()
@@ -799,6 +799,151 @@ describe('Swap.vue (SSR) -- LCX: bildirim ve red durumu yeni teklifle temizlenir
         for (const [, i] of temizleyenler) {
             expect(satirlar.slice(i, i + 3).join('\n'), `satir ${i + 1}`).toContain('lcxRefusal.value = null')
         }
+    })
+})
+
+// Gorev L1: teklifi LCX yurutuyorsa teklif satirlarinin yaninda tek, sade bir ortaklik satiri (data-swap-lcx-credit, swap.poweredByLcx).
+// Baska motorun teklifinde, teklif yuklenirken ve LCX reddettiginde YOK.
+describe('Swap.vue (SSR) -- LCX: ortaklik satiri (Powered by LCX DEX)', () => {
+    // Satir <p> icinde <img> ve <span> tasir: TUM <p> elemani kendi </p>'sine kadar alinir (ilk kapanista -</span>- durmaz).
+    const satir = (html) => html.match(/<p\b[^>]*data-swap-lcx-credit[^>]*>[\s\S]*?<\/p>/)?.[0] ?? null
+    const metin = (s) => s.replace(/<[^>]+>/g, '').trim()
+    // Isaretli elemanin HTML dilimi: acilis etiketinden ESLESEN kapanis </div>'e kadar. Kart baska <div> tasir: ic ice acilis ve
+    // kapanislar sayilir (tembel bir regex ilk </div>'de durup kur satirinin sonunda keserdi).
+    const eleman = (html, isaret) => {
+        const i = html.indexOf(isaret)
+        if (i < 0) return null
+        const bas = html.lastIndexOf('<div', i)
+        const sayac = /<div[\s>]|<\/div>/g
+        sayac.lastIndex = bas
+        let derinlik = 0
+        for (let m = sayac.exec(html); m !== null; m = sayac.exec(html)) {
+            derinlik += m[0] === '</div>' ? -1 : 1
+            if (derinlik === 0) return html.slice(bas, sayac.lastIndex)
+        }
+        return null
+    }
+
+    it('LCX teklifinde satir var, Ingilizce metin "Powered by LCX DEX"; teklif kartinin icinde (kur satiriyla)', async () => {
+        const { html } = await ciz()
+        const s = satir(html)
+        expect(s).not.toBeNull()
+        expect(metin(s)).toBe('Powered by LCX DEX')
+        expect(html.match(/data-swap-lcx-credit/g)).toHaveLength(1)
+        // Isaret: metinden ONCE gelen tek, dekoratif <img> (yerel dosya); satirda <svg> ve sinif bezegi (gradyan, golge, bulaniklik, halka, animasyon) yok.
+        expect(s.match(/<img/g) ?? []).toHaveLength(1)
+        const img = s.match(/<img\b[^>]*>/)?.[0] ?? ''
+        expect(img).toMatch(/\ssrc="\/images\/partners\/lcx-dex-mark\.svg"/)
+        expect(img).toMatch(/\salt=""/)
+        expect(img).toMatch(/\saria-hidden="true"/)
+        expect(s.indexOf('<img')).toBeLessThan(s.indexOf(T('swap.poweredByLcx')))
+        expect(s).not.toContain('<svg')
+        const siniflar = [...s.matchAll(/\sclass="([^"]*)"/g)].map((m) => m[1])
+        expect(siniflar.length).toBeGreaterThan(0)
+        for (const sinif of siniflar) expect(sinif).not.toMatch(/gradient|shadow|blur|ring-|animate/)
+        expect(s).not.toMatch(/\sstyle=/) // satir ve isaret satir ici stil de tasimaz (bezek ne sinifla ne stille gelir)
+        // Baslik "teklif kartinin icinde" diyor: yalniz KARTIN dilimine bakilir (acilis etiketinden eslesen kapanisa), kur etiketinden sonra.
+        expect(html.split('data-swap-quote-card').length - 1).toBe(1)
+        const kart = eleman(html, 'data-swap-quote-card')
+        expect(kart).not.toBeNull()
+        const kur = kart.indexOf(esc(T('swap.exchangeRate')))
+        expect(kur).toBeGreaterThan(0)
+        expect(kart.split('data-swap-lcx-credit').length - 1).toBe(1)
+        expect(kart.indexOf('data-swap-lcx-credit')).toBeGreaterThan(kur)
+    })
+
+    it('tr dilinde "LCX DEX ile"', async () => {
+        const { html } = await ciz({ locale: 'tr' })
+        expect(metin(satir(html))).toBe('LCX DEX ile')
+    })
+
+    it('LCX olmayan teklifte satir YOK (motor baska, ya da motor lcx ama lcxQuote yok, ya da lcxQuote var ama motor baska)', async () => {
+        for (const swapData of [
+            TAKAS_VERISI,
+            { ...TAKAS_VERISI, routerType: { name: 'pancakeswap' } },
+            { ...TAKAS_VERISI, routerType: { name: 'pancakeswap' }, lcxQuote: LCX_QUOTE },
+            { ...TAKAS_VERISI, routerType: { name: 'lcx' } },
+        ]) {
+            const { html } = await ciz({ swapData })
+            expect(html, JSON.stringify(swapData.routerType)).toContain(esc(T('swap.exchangeRate')))
+            expect(html, JSON.stringify(swapData.routerType)).not.toContain('data-swap-lcx-credit')
+            expect(html).not.toContain('LCX DEX')
+            expect(html).not.toContain('lcx-dex-mark.svg')
+        }
+    })
+
+    it('teklif yuklenirken (eski LCX teklifi ekranda olsa da) satir YOK', async () => {
+        const { html } = await ciz({ onCapture: (s) => { s.swapLoading = true } })
+        expect(html).not.toContain('data-swap-lcx-credit')
+        expect(html).not.toContain('lcx-dex-mark.svg')
+        expect(html).toContain(esc(T('swap.calculating')))
+    })
+
+    it('LCX reddettiginde (quoteError lcx) satir YOK; red sonrasi ekran gercek akisla da satirsiz', async () => {
+        const { html } = await ciz({ onCapture: (s) => { s.quoteError = 'lcx'; s.lcxRefusal = { code: 'off_peg', max: null } } })
+        expect(html).not.toContain('data-swap-lcx-credit')
+        expect(html).not.toContain('lcx-dex-mark.svg')
+
+        yanitlar.teklif = [{ error: 'LCX reddetti: off_peg', code: 'LCX_REFUSED', lcxCode: 'off_peg' }]
+        const { state } = await ciz()
+        await state.getSwapData()
+        expect(state.quoteError).toBe('lcx')
+        const sonra = await gorunum((s) => { s.quoteError = state.quoteError; s.lcxRefusal = state.lcxRefusal; s.swapData = state.swapData })
+        expect(sonra).not.toContain('data-swap-lcx-credit')
+        expect(sonra).not.toContain('lcx-dex-mark.svg')
+        expect(sonra).toContain(esc(T('swap.lcx.offPeg')))
+    })
+})
+
+// Gorev L3: ortaklik isareti sahibin verdigi bir SVG dosyasi (client/public/images/partners/lcx-dex-mark.svg, <img> ile gosterilir, satir ici
+// basilmaz). <img> icindeki SVG betik calistirmaz, ama dosya yarin baska bir surumle degisirse etkin icerik girmesin diye icerigi kilitlenir:
+// betik, olay ozelligi, gomulu gorsel / cerceve ve DISARI giden her baglanti (href, url(...)) yok; baglanti yalniz dosya ici '#...' olabilir.
+describe('LCX DEX isareti (partners/lcx-dex-mark.svg): dosya guvenligi ve baglanti', () => {
+    const KLASOR = dirname(fileURLToPath(import.meta.url))
+    const ISARET_YOLU = join(KLASOR, '..', '..', 'public', 'images', 'partners', 'lcx-dex-mark.svg')
+    const ISARET_ADRESI = '/images/partners/lcx-dex-mark.svg'
+    const YASAK = ['<script', '<foreignobject', '<image', '<iframe', 'javascript:', '@import']
+    // Bulunan her sorun bir kisa ad olarak doner: bos dizi = temiz.
+    const sorunlar = (svg) => {
+        const kucuk = svg.toLowerCase()
+        const bulunan = YASAK.filter((p) => kucuk.includes(p))
+        if (/\son[a-z]+\s*=/i.test(svg)) bulunan.push('olay ozelligi')
+        // (?!\s) bosluk tuketiminde geri izlemeyi keser: " #a" sayilan bosluktan sonra '#' gorur.
+        if (/href\s*=\s*(?!\s)(?!["']?#)/i.test(svg)) bulunan.push('dis href')
+        if (/url\(\s*(?!\s)(?!["']?#)/i.test(svg)) bulunan.push('dis url()')
+        return bulunan
+    }
+
+    it('dosya <svg ile baslar, 4096 bayttan kucuktur, etkin icerik ve dis baglanti tasimaz', () => {
+        const ham = readFileSync(ISARET_YOLU)
+        expect(ham.length).toBeLessThan(4096)
+        const svg = ham.toString('utf8')
+        expect(svg.startsWith('<svg')).toBe(true)
+        expect(sorunlar(svg)).toEqual([])
+    })
+
+    it('denetim gercekten yakalar: her yasakli oge ayri ayri bulunur, dosya ici #... baglantilari gecer', () => {
+        const kotu = {
+            '<script': '<svg><script>x()</script></svg>',
+            '<foreignobject': '<svg><foreignObject></foreignObject></svg>',
+            '<image': '<svg><image href="#a"/></svg>',
+            '<iframe': '<svg><iframe></iframe></svg>',
+            'javascript:': '<svg><a href="#a" data-x="javascript:x()"></a></svg>',
+            '@import': '<svg><style>@import "x.css";</style></svg>',
+            'olay ozelligi': '<svg onload="x()"></svg>',
+            'dis href': '<svg><use href="https://example.test/a.svg#b"/></svg>',
+            'dis url()': '<svg><rect fill="url(https://example.test/a.svg#b)"/></svg>',
+        }
+        for (const [ad, svg] of Object.entries(kotu)) expect(sorunlar(svg), ad).toContain(ad)
+        expect(sorunlar('<svg><use xlink:href="https://example.test/a.svg#b"/></svg>')).toContain('dis href')
+        expect(sorunlar('<svg><rect fill="url( \'https://example.test/a.svg#b\')"/></svg>')).toContain('dis url()')
+        expect(sorunlar('<svg><use href="#a"/><use xlink:href=\'#b\'/><use href = "#d"/><rect fill="url(#c)"/><rect fill="url( #e)"/></svg>')).toEqual([])
+    })
+
+    it('Swap.vue sablonu dosyayi tam bir kez ve bu adresle anar', () => {
+        const kaynak = readFileSync(join(KLASOR, 'Swap.vue'), 'utf8')
+        expect(kaynak.split('lcx-dex-mark.svg').length - 1).toBe(1)
+        expect(kaynak.split(ISARET_ADRESI).length - 1).toBe(1)
     })
 })
 

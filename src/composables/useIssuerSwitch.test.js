@@ -569,3 +569,216 @@ describe('LCX ihraccilari: secici ve ag secici (Gorev 10)', () => {
     expect(onSwitched.mock.calls[0][0]).toMatchObject({ issuer: 'ondo', payToken: defaultPayToken(56) })
   })
 })
+
+// ---- sell_only satirlari (Gorev 13): referanssiz LCX satiri yalniz SATILIR; Al seceneklerinde, Al'daki ag seciciside ve ----
+// ---- uygun kardese gecis (pickBuyRow) hedefinde yoktur. Sat'ta (ya da `side` verilmediginde) bugunku liste degismez. ----
+describe('sell_only satirlari: Al seceneklerinden cikar (Gorev 13)', () => {
+  const UNREF_CFG = { mode: 'on', capUsd: 1000, sellCapUsd: 0, maxSlippageBps: 200 }
+  const NOW_MS = 1_795_362_000_000
+  const unref = (raw, over) => ({
+    ...raw, priceUsd: null, priceSource: null, priceUpdatedAt: null, referenced: false, mode: 'sell_only', marketUsd: 27.02, marketUpdatedAt: 1_795_361_940, ...over,
+  })
+  const GMEON_SO = unref(GMEON) // BSC GME, Ondo: sell_only
+  const TSLAON_ETH_SO = unref(TSLAON_ETH) // Ethereum TSLA, Ondo: sell_only
+  const TSLAON_BSC_FULL = unref(TSLAON_BSC, { mode: 'full' }) // BSC TSLA, Ondo: referanssiz ama alinabilir
+  const tamam = (...uygun) => ({ isAvailable: (issuer) => uygun.includes(issuer), ready: ref(true) })
+  beforeEach(() => {
+    setLcxStockRows([GMEON_SO, TSLAON_ETH_SO, TSLAON_BSC_FULL], { usEquitiesOpen: true, unref: UNREF_CFG, now: NOW_MS })
+  })
+  afterEach(() => { _resetLcxStockRows() })
+
+  it('pozitif bekci: kurulan LCX satirlari referanssiz; ikisi sell_only, biri full', () => {
+    expect([GMEON_SO, TSLAON_ETH_SO, TSLAON_BSC_FULL].map((raw) => [lcxRow(raw)?.referenced, lcxRow(raw)?.mode])).toEqual([[false, 'sell_only'], [false, 'sell_only'], [false, 'full']])
+  })
+
+  it("Al'da (side buy) sell_only Ondo secenekte YOK ve pick('ondo') unknown-issuer; secili satir ve olay degismez", () => {
+    openRow(rowFor('GME', 'bstocks'))
+    const onSwitched = vi.fn()
+    const sw = useIssuerSwitch({ ...LCX_ON, onSwitched, side: () => 'buy' })
+    expect(sw.options.value.map((o) => o.issuer)).toEqual(['bstocks'])
+    const before = { ...crypto.selected_token_ref }
+    expect(sw.pick('ondo')).toEqual({ ok: false, reason: 'unknown-issuer' })
+    expect(crypto.selected_token_ref).toEqual(before)
+    expect(onSwitched).not.toHaveBeenCalled()
+  })
+
+  // Final inceleme cli-catalog-engine-2 (karar): Sat'ta (ve side verilmediginde) sell_only satir YALNIZ secili satirsa secenektir. Sahip ona
+  // Hisseler listesinden (tutuldugu icin listelenir) ulasir; tutulmayan sell_only kardes Sat seceneklerinde de gorunmez.
+  it("Sat'ta (side sell) ve side verilmediginde secili OLMAYAN sell_only Ondo secenekte YOK ve secilemez; side reaktif", () => {
+    openRow(rowFor('GME', 'bstocks'))
+    const side = ref('buy')
+    const onSwitched = vi.fn()
+    const sw = useIssuerSwitch({ ...LCX_ON, onSwitched, side: () => side.value })
+    expect(sw.options.value.map((o) => o.issuer)).toEqual(['bstocks'])
+    side.value = 'sell'
+    expect(sw.options.value.map((o) => [o.issuer, o.available])).toEqual([['bstocks', true]])
+    const before = { ...crypto.selected_token_ref }
+    expect(sw.pick('ondo')).toEqual({ ok: false, reason: 'unknown-issuer' })
+    expect(crypto.selected_token_ref).toEqual(before)
+    expect(onSwitched).not.toHaveBeenCalled()
+
+    openRow(rowFor('GME', 'bstocks'))
+    const sideSiz = useIssuerSwitch(LCX_ON)
+    expect(sideSiz.options.value.map((o) => o.issuer)).toEqual(['bstocks'])
+    expect(sideSiz.pick('ondo')).toEqual({ ok: false, reason: 'unknown-issuer' })
+  })
+
+  it("Sat'ta secili satir sell_only ise o satir secenektir (alinabilir kardesiyle birlikte); Al'da secili olsa da secenek degil", () => {
+    openRow(lcxRow(GMEON_SO))
+    const side = ref('sell')
+    const onSwitched = vi.fn()
+    const sw = useIssuerSwitch({ ...LCX_ON, onSwitched, side: () => side.value })
+    expect(sw.selected.value).toBe('ondo')
+    expect(sw.options.value.map((o) => [o.issuer, o.available])).toEqual([['bstocks', true], ['ondo', true]])
+    expect(sw.pick('ondo')).toEqual({ ok: true, changed: false })
+
+    side.value = 'buy'
+    expect(sw.options.value.map((o) => o.issuer)).toEqual(['bstocks'])
+    expect(onSwitched).not.toHaveBeenCalled()
+  })
+
+  it("uygunluk ile birlikte: Al'da yalniz uygun ve sell_only olmayan ihracci; Sat'ta secili olmayan sell_only yine yok", () => {
+    openRow(rowFor('GME', 'bstocks'))
+    const side = ref('buy')
+    const sw = useIssuerSwitch({ ...LCX_ON, eligibility: tamam('bstocks', 'ondo'), side: () => side.value })
+    expect(sw.options.value.map((o) => o.issuer)).toEqual(['bstocks'])
+    side.value = 'sell'
+    expect(sw.options.value.map((o) => o.issuer)).toEqual(['bstocks'])
+  })
+
+  it("referanssiz AMA full satir Al'da kalir (yalniz sell_only elenir): BSC TSLA bStocks / xStocks / Ondo", () => {
+    openRow(rowFor('TSLA', 'bstocks'))
+    const sw = useIssuerSwitch({ ...LCX_ON, side: () => 'buy' })
+    expect(sw.options.value.map((o) => o.issuer)).toEqual(['bstocks', 'xstocks', 'ondo'])
+    expect(sw.pick('ondo')).toMatchObject({ ok: true, changed: true })
+    expect(crypto.selected_token_ref).toMatchObject({ id: null, chainId: 56, address: TSLAON_BSC_FULL.address })
+  })
+
+  it("ag secici: chainRows secili olmayan sell_only zincir satirini Al'da da Sat'ta da cikarir; o zincire pickChain ile gecilemez", () => {
+    // Ethereum Ondo TSLA sell_only; BSC Ondo TSLA full (secili)
+    const switchFor = (side) => {
+      openRow(lcxRow(TSLAON_BSC_FULL))
+      return useIssuerSwitch({ ...LCX_ON, side: () => side })
+    }
+    for (const side of ['buy', 'sell']) {
+      const sw = switchFor(side)
+      expect(sw.chainRows.value.map((r) => r.chainId), side).toEqual([56])
+      const before = { ...crypto.selected_token_ref }
+      expect(sw.pickChain(1), side).toEqual({ ok: false, reason: 'unknown-chain' })
+      expect(crypto.selected_token_ref, side).toEqual(before)
+    }
+
+    openRow(lcxRow(TSLAON_BSC_FULL))
+    expect(useIssuerSwitch(LCX_ON).chainRows.value.map((r) => r.chainId)).toEqual([56])
+  })
+
+  it("ag secici: secili satir sell_only ise Sat'ta o zincir alinabilir zincirlerle birlikte listelenir; Al'da listelenmez", () => {
+    const sideRef = ref('sell')
+    openRow(lcxRow(TSLAON_ETH_SO))
+    const sw = useIssuerSwitch({ ...LCX_ON, side: () => sideRef.value })
+    expect(sw.chainRows.value.map((r) => r.chainId).sort((a, b) => a - b)).toEqual([1, 56])
+    expect(sw.pickChain(1)).toEqual({ ok: true, changed: false })
+    sideRef.value = 'buy'
+    expect(sw.chainRows.value.map((r) => r.chainId)).toEqual([56])
+  })
+
+  it('sameRows ve options govdesi sell_only icin degismez: sameRows suzulmemis katalog listesi kalir', () => {
+    openRow(rowFor('GME', 'bstocks'))
+    const sw = useIssuerSwitch({ ...LCX_ON, side: () => 'buy' })
+    expect(sw.sameRows.value.map((r) => r.issuer)).toEqual(['bstocks', 'ondo'])
+    expect(sw.sameRows.value.find((r) => r.issuer === 'ondo').mode).toBe('sell_only')
+  })
+
+  it('pickBuyRow: sell_only satira unknown-row (side ne olursa olsun); ref ve olay degismez; full referanssiz kardese gecer', () => {
+    openRow(rowFor('GME', 'bstocks'))
+    const onSwitched = vi.fn()
+    const sw = useIssuerSwitch({ ...LCX_ON, onSwitched })
+    const before = { ...crypto.selected_token_ref }
+    expect(sw.pickBuyRow(lcxRow(GMEON_SO))).toEqual({ ok: false, reason: 'unknown-row' })
+    expect(crypto.selected_token_ref).toEqual(before)
+    expect(onSwitched).not.toHaveBeenCalled()
+
+    openRow(rowFor('TSLA', 'bstocks'))
+    const tsla = useIssuerSwitch({ ...LCX_ON, onSwitched })
+    const full = lcxRow(TSLAON_BSC_FULL)
+    expect(tsla.pickBuyRow(full)).toMatchObject({ ok: true, changed: true })
+    expect(crypto.selected_token_ref).toMatchObject({ id: null, chainId: 56, address: full.address })
+    expect(onSwitched).toHaveBeenCalledWith({ issuer: 'ondo', row: full, payToken: defaultPayToken(56) })
+  })
+})
+
+// ---- Yayin durumu (sunucu modu sell_only: HER referanssiz satir sell_only; final inceleme cli-catalog-engine-2 karari) -------------
+// Sat'ta sell_only satir yalniz SECILI satirsa ihracci secenegi ya da ag satiridir; tutulmayan sell_only kardes hicbir yerde sunulmaz.
+// Referansli LCX satiri (BSC Ondo TSLA) alinabilir kalir.
+describe('yayin durumu: Sat tarafinda sell_only yalniz secili satirsa gorunur', () => {
+  const UNREF_CFG = { mode: 'sell_only', capUsd: 1000, sellCapUsd: 0, maxSlippageBps: 200 }
+  const NOW_MS = 1_795_362_000_000
+  const sellOnly = (raw) => ({
+    ...raw, priceUsd: null, priceSource: null, priceUpdatedAt: null, referenced: false, mode: 'sell_only', marketUsd: 27.02, marketUpdatedAt: 1_795_361_940,
+  })
+  const TSLAON_ETH_SO = sellOnly(TSLAON_ETH) // Ethereum TSLA, Ondo: referanssiz, sell_only
+  const GMEON_SO = sellOnly(GMEON) // BSC GME, Ondo: referanssiz, sell_only
+  const sell = () => 'sell'
+  beforeEach(() => {
+    setLcxStockRows([TSLAON_ETH_SO, TSLAON_BSC, GMEON_SO], { usEquitiesOpen: true, unref: UNREF_CFG, now: NOW_MS })
+  })
+  afterEach(() => { _resetLcxStockRows() })
+
+  it('pozitif bekci: referanssiz satirlar sell_only, BSC Ondo TSLA referansli', () => {
+    expect([TSLAON_ETH_SO, GMEON_SO].map((raw) => [lcxRow(raw)?.referenced, lcxRow(raw)?.mode])).toEqual([[false, 'sell_only'], [false, 'sell_only']])
+    expect(lcxRow(TSLAON_BSC)).toMatchObject({ issuer: 'ondo', chainId: 56 })
+    expect(lcxRow(TSLAON_BSC).mode).toBeUndefined()
+  })
+
+  it("xStocks TSLA (Ethereum) secili, Sat: secenekler sell_only Ondo kardesini ICERMEZ; pick('ondo') reddedilir", () => {
+    openRow(rowFor('TSLA', 'xstocks', 1))
+    const onSwitched = vi.fn()
+    const sw = useIssuerSwitch({ ...LCX_ON, onSwitched, side: sell })
+    expect(sw.options.value.map((o) => o.issuer)).toEqual(['bstocks', 'xstocks'])
+    const before = { ...crypto.selected_token_ref }
+    expect(sw.pick('ondo')).toEqual({ ok: false, reason: 'unknown-issuer' })
+    expect(crypto.selected_token_ref).toEqual(before)
+    expect(onSwitched).not.toHaveBeenCalled()
+  })
+
+  // Kabul edilen tek yonlu sonuc (F4 incelemesi, kucuk 7): sell_only satir yalniz SECILI iken Sat seceneklerindedir. Alinabilir kardese
+  // gecildikten sonra artik secili olmadigi icin Sat seceneklerinden duser; ona yeniden Hisseler listesinden ulasilir.
+  it('secili satir sell_only Ondo TSLA (Ethereum), Sat: o satir alinabilir kardesi xStocks ile birlikte listelenir; xStocks a gecilebilir, sonra sell_only satir Sat seceneklerinde YOK (tek yonlu)', () => {
+    openRow(lcxRow(TSLAON_ETH_SO))
+    const sw = useIssuerSwitch({ ...LCX_ON, side: sell })
+    expect(sw.selected.value).toBe('ondo')
+    expect(sw.options.value.map((o) => [o.issuer, o.available])).toEqual([['xstocks', true], ['ondo', true]])
+    expect(sw.pick('xstocks')).toMatchObject({ ok: true, changed: true })
+    expect(crypto.selected_token_ref).toEqual(refOfRow(rowFor('TSLA', 'xstocks', 1)))
+    expect(sw.selected.value).toBe('xstocks')
+    expect(sw.options.value.map((o) => o.issuer)).toEqual(['bstocks', 'xstocks'])
+    expect(sw.options.value.some((o) => o.row?.address?.toLowerCase() === TSLAON_ETH_SO.address.toLowerCase())).toBe(false)
+    expect(sw.pick('ondo')).toEqual({ ok: false, reason: 'unknown-issuer' })
+  })
+
+  it('bStocks GME secili, Sat: sell_only Ondo GME secenek degil; secili satir sell_only Ondo GME iken bStocks ile birlikte listelenir', () => {
+    openRow(rowFor('GME', 'bstocks'))
+    const b = useIssuerSwitch({ ...LCX_ON, side: sell })
+    expect(b.options.value.map((o) => o.issuer)).toEqual(['bstocks'])
+    expect(b.pick('ondo')).toEqual({ ok: false, reason: 'unknown-issuer' })
+
+    openRow(lcxRow(GMEON_SO))
+    const so = useIssuerSwitch({ ...LCX_ON, side: sell })
+    expect(so.options.value.map((o) => o.issuer)).toEqual(['bstocks', 'ondo'])
+  })
+
+  it('ag satirlari: referansli Ondo TSLA (BSC) secili iken Sat ag secicisinde sell_only Ethereum satiri YOK ve pickChain reddedilir; sell_only satir secili iken iki zincir listelenir', () => {
+    openRow(lcxRow(TSLAON_BSC))
+    const bscSel = useIssuerSwitch({ ...LCX_ON, side: sell })
+    expect(bscSel.chainRows.value.map((r) => [r.issuer, r.chainId])).toEqual([['ondo', 56]])
+    const before = { ...crypto.selected_token_ref }
+    expect(bscSel.pickChain(1)).toEqual({ ok: false, reason: 'unknown-chain' })
+    expect(crypto.selected_token_ref).toEqual(before)
+
+    openRow(lcxRow(TSLAON_ETH_SO))
+    const ethSel = useIssuerSwitch({ ...LCX_ON, side: sell })
+    expect(ethSel.chainRows.value.map((r) => r.chainId).sort((a, b) => a - b)).toEqual([1, 56])
+    expect(ethSel.pickChain(56)).toMatchObject({ ok: true, changed: true })
+    expect(crypto.selected_token_ref).toMatchObject({ chainId: 56, address: TSLAON_BSC.address })
+  })
+})

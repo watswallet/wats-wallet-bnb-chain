@@ -5,7 +5,7 @@ import { formatUnits } from 'ethers'
 import { stockKey } from './tokenizedStocks'
 import { unitPriceUsd } from './stockPricing'
 import { readStockBalances } from './stockBalances'
-import { hydrateLcxStockRows, refreshLcxStockRows } from './lcx/stockRows'
+import { hydrateLcxStockRows, refreshLcxStockRows, LCX_STOCK_REFRESH_MAX_AGE_MS } from './lcx/stockRows'
 
 // Gosterilecek bir deger YOKKEN ekranin tek yazisi: tire (U+2014). Home.vue ile ayni karakter.
 export const UNKNOWN_TEXT = '—'
@@ -218,7 +218,8 @@ export function companyValueOf({ balances, recordOf, multiplierOf }) {
 // --- LCX SATIR KATMANI (Bolum 2, Gorev 9) ---------------------------------------------------------------------------
 
 // Sekme acilisi ve 60 sn yenileme: depo bundan bayatsa LCX'ten yeniden cekilir (Global Constraints: sekme yenilemesi en cok 60 000 ms).
-export const LCX_STOCK_REFRESH_MAX_AGE_MS = 60_000
+// Sabit stockRows.js'tedir (arka planin bayat katalog yeniden deneme yolu da onu kullanir); buradan da disa acilir.
+export { LCX_STOCK_REFRESH_MAX_AGE_MS }
 
 let syncInflight = null
 

@@ -1413,6 +1413,7 @@
       "retry": "Retry",
       "atsBlocked": "ATS fee cannot be covered",
       "confirmImpact": "Confirm price impact",
+      "confirmUnref": "Tick the box to continue",
       "useMin": "Use minimum",
       "useBalance": "Use full balance"
     },
@@ -1539,12 +1540,19 @@
       "SWAP_REVERTED": "The trade did not execute on-chain (the price may have moved), try again. A network fee may have been charged.",
       "CHAIN_UNSUPPORTED": "This action is not supported",
       "REF_PRICE_OFF": "Price is more than 1% worse than the reference price. Try a smaller amount or try again later.",
+      "REF_PRICE_OFF_CLOSED": "The market is closed. The price is checked against the last close and is more than 1% away right now. Try again when the market opens.",
       "NO_REFERENCE_PRICE": "There's no reference price for this stock right now, so trading is paused.",
       "INSUFFICIENT_LIQUIDITY": "Not enough liquidity for this amount.",
       "RWA_EXCLUDED": "This stock can't be traded right now.",
       "ISSUER_MISMATCH": "The stock details didn't match, so the trade was stopped for safety.",
       "LCX_UNAVAILABLE": "Stock trading is temporarily unavailable. Try again later.",
-      "LCX_TX_REJECTED": "The transaction didn't pass the safety check and wasn't sent."
+      "LCX_TX_REJECTED": "The transaction didn't pass the safety check and wasn't sent.",
+      "SLIPPAGE_LIMIT": "Slippage tolerance is above 20%. This stock trades with at most 20% slippage; lower it in Swap settings.",
+      "UNREF_CAP": "This is above the per-trade limit for this stock. Try a smaller amount.",
+      "UNREF_PRICE_OFF": "The pool price and the market price don't match right now. Try a smaller amount, or try again later.",
+      "UNREF_COST": "The total cost of this trade is too high. Try a smaller amount.",
+      "UNREF_BUY_PAUSED": "Buying this stock is paused right now. Selling still works.",
+      "UNREF_ACK": "Read and accept the notice first."
     }
   },
   "atsSale": {
@@ -1601,6 +1609,7 @@
     "unsupportedChainDesc": "Swap is not available on this network. Switch to a supported network to continue.",
     "quoteFailed": "Quote could not be fetched",
     "quoteFailedDesc": "The quote request failed. Check your connection and try again.",
+    "poweredByLcx": "Powered by LCX DEX",
     "lcx": {
       "belowTolerance": "This swap is currently far from a fair price. Try a smaller amount.",
       "offPeg": "The coin you would receive has moved well away from 1 US dollar right now; the swap was stopped.",
@@ -2152,6 +2161,19 @@
     "label": "Network selection",
     "single": "Network: {network}"
   },
+  "stockUnref": {
+    "badge": "No reference price",
+    "sellOnly": "Sell only",
+    "body": "This stock has no independent reference price. The wallet only compares each quote with the token's own market price (CoinGecko) and limits each purchase to {cap}. If that market has drifted from the real share price, for example over a weekend, the wallet cannot see it.",
+    "bodySell": "This stock has no independent reference price. The wallet only compares each quote with the token's own market price (CoinGecko). A sale is not blocked; you are warned when the price is far from that market price. If that market has drifted from the real share price, for example over a weekend, the wallet cannot see it.",
+    "ack": "I understand: this stock has no independent reference price.",
+    "marketPrice": "Market price (CoinGecko)",
+    "marketGap": "Difference from market price: {pct}",
+    "warn": {
+      "price": "This price is far from the market price or costs a lot. You can still sell; check the amount first.",
+      "noMarket": "The market price could not be checked right now."
+    }
+  },
   "stockIssuer": {
     "bstocks": "bStocks",
     "xstocks": "xStocks",
@@ -2193,12 +2215,14 @@
         "how": {
           "bstocks": "Bought and sold instantly",
           "xstocks": "You place an order and it completes on a match. Up to 30 min",
-          "lcx": "Traded on LCX Liberty DEX. Every price is checked against a Chainlink reference price (at most 1% worse)."
+          "lcx": "Traded on LCX Liberty DEX. Every price is checked against a Chainlink reference price (at most 1% worse).",
+          "lcxUnref": "Traded on LCX Liberty DEX. This stock has no Chainlink reference price. Each quote is compared with the token's market price (CoinGecko). Each purchase is limited."
         },
         "closed": {
           "bstocks": "Open 24/7. Price can drift a little from the real price",
           "xstocks": "Buying is closed, selling is open",
-          "lcx": "You can trade while the US market is closed; the reference is the last closing price."
+          "lcx": "You can trade while the US market is closed; the reference is the last closing price.",
+          "lcxUnref": "You can trade while the US market is closed. But the token's price can move away from the share's last close. The wallet cannot see that."
         }
       },
       "networksFallback": "Ethereum, BNB Smart Chain or Arbitrum One",

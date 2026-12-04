@@ -172,6 +172,7 @@ describe('Bayrak matrisi -- Hisseler sekmesi', () => {
         expect(captured.instance.setupState.stockGroups.map((g) => g.chainId)).toEqual([56])
         expect(tickers(html)).toHaveLength(BSTOCKS.length)
         expect(html).not.toContain('data-stock-chip')
+        expect(html).not.toContain('data-chain-select') // acilir liste de yok
         expect(html).not.toContain('data-stock-group-header')
         expect(html).not.toContain('data-stock-chain-logo')
         expect(html).not.toContain('data-stock-balance')
@@ -191,7 +192,8 @@ describe('Bayrak matrisi -- Hisseler sekmesi', () => {
         expect(gruplar.length).toBeGreaterThan(1)
         expect(gruplar.map((g) => g.chainId)).toContain(56)
         expect(gruplar.map((g) => g.chainId)).toContain(1)
-        expect(html).toContain('data-stock-chip')
+        expect(html).toContain('data-stock-chips')
+        expect(html).toContain('data-chain-select-trigger')
         expect(html).toContain('data-stock-group-header')
         expect(html).toContain('data-stock-chain-logo')
         expect(html).toContain('data-stock-balance')

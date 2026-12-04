@@ -388,6 +388,9 @@ describe('bilinen DINAMIK $t anahtarlari (degisken/template-literal ile cozulur,
         'stockTrade.atsFee.state.refundRejected',
         'stockTrade.atsFee.btn.buyAts', 'stockTrade.atsFee.btn.retry', 'stockTrade.atsFee.btn.prepare',
         'stockTrade.atsFee.btn.approve', 'stockTrade.atsFee.btn.decline', 'stockTrade.atsFee.btn.payNow',
+        // Referanssiz hisseler (Gorev 10): etiket, satim uyarilari ve ihracci penceresi hucreleri satir durumuna gore secilir
+        'stockUnref.badge', 'stockUnref.sellOnly', 'stockUnref.warn.price', 'stockUnref.warn.noMarket',
+        'stockIssuer.diff.cell.how.lcxUnref', 'stockIssuer.diff.cell.closed.lcxUnref',
     ]
 
     it('privacyErrorKey KNOWN kumesindeki her kodun metni en.json VE tr.json da var', () => {
@@ -462,6 +465,10 @@ describe('bilinen DINAMIK $t anahtarlari (degisken/template-literal ile cozulur,
             en: 'Price is more than 1% worse than the reference price. Try a smaller amount or try again later.',
             tr: "Fiyat referans fiyattan %1'den fazla kötü. Daha küçük bir tutar deneyin ya da sonra tekrar deneyin.",
         },
+        REF_PRICE_OFF_CLOSED: {
+            en: 'The market is closed. The price is checked against the last close and is more than 1% away right now. Try again when the market opens.',
+            tr: "Borsa kapalı. Fiyat son kapanışa göre ölçülüyor ve şu an %1'den fazla uzakta. Borsa açılınca tekrar deneyin.",
+        },
         NO_REFERENCE_PRICE: {
             en: "There's no reference price for this stock right now, so trading is paused.",
             tr: 'Bu hisse için şu an referans fiyat yok, işlem durduruldu.',
@@ -479,6 +486,31 @@ describe('bilinen DINAMIK $t anahtarlari (degisken/template-literal ile cozulur,
         LCX_TX_REJECTED: {
             en: "The transaction didn't pass the safety check and wasn't sent.",
             tr: 'İşlem güvenlik kontrolünden geçmedi, gönderilmedi.',
+        },
+        SLIPPAGE_LIMIT: {
+            en: 'Slippage tolerance is above 20%. This stock trades with at most 20% slippage; lower it in Swap settings.',
+            tr: "Kayma toleransı %20'nin üzerinde. Bu hisse en fazla %20 kaymayla işlem görür; Takas ayarlarından düşürün.",
+        },
+        // Referanssiz hisse (ozellik A, Gorev 10 / 16): LCX_ERROR_CODES sirasiyla bes UNREF_* red metni.
+        UNREF_CAP: {
+            en: 'This is above the per-trade limit for this stock. Try a smaller amount.',
+            tr: 'Bu tutar bu hisse için işlem başı sınırın üstünde. Daha küçük bir tutar deneyin.',
+        },
+        UNREF_PRICE_OFF: {
+            en: "The pool price and the market price don't match right now. Try a smaller amount, or try again later.",
+            tr: 'Havuz fiyatı ile piyasa fiyatı şu an uyuşmuyor. Daha küçük bir tutar deneyin ya da daha sonra tekrar deneyin.',
+        },
+        UNREF_COST: {
+            en: 'The total cost of this trade is too high. Try a smaller amount.',
+            tr: 'Bu işlemin toplam maliyeti çok yüksek. Daha küçük bir tutar deneyin.',
+        },
+        UNREF_BUY_PAUSED: {
+            en: 'Buying this stock is paused right now. Selling still works.',
+            tr: 'Bu hissenin alımı şu an durduruldu. Satış çalışıyor.',
+        },
+        UNREF_ACK: {
+            en: 'Read and accept the notice first.',
+            tr: 'Önce uyarıyı okuyup onaylayın.',
         },
     }
 
@@ -1317,7 +1349,9 @@ describe('hisse ekrani i18n tohumu', () => {
     // Bolum 2 (Gorev 11): LCX sutununun "nasil alinir" / "ABD borsasi kapaliyken" hucreleri.
     const ISSUER = ['bstocks', 'xstocks', 'switchLabel', 'ondo', 'coinbase', 'robinhood', 'st0x', 'sub.lcx', 'diff.cell.how.lcx', 'diff.cell.closed.lcx',
         // Duzeltme turu 1 (karar R10): LCX ihraccisi olan sutun kumesinde "Fark ne?" penceresinin genel baslik / giris / dipnotu.
-        'diff.titleGeneric', 'diff.introGeneric', 'diff.footnoteGeneric']
+        'diff.titleGeneric', 'diff.introGeneric', 'diff.footnoteGeneric',
+        // Referanssiz hisseler (Gorev 10): referanssiz LCX satirinin "nasil alinir" / "ABD borsasi kapaliyken" hucreleri (12 dil: stockUnref12.test.js).
+        'diff.cell.how.lcxUnref', 'diff.cell.closed.lcxUnref']
     const keys = [
         ...DETAIL.map((k) => `stockDetail.${k}`),
         ...ISSUER.map((k) => `stockIssuer.${k}`),
@@ -1593,5 +1627,27 @@ describe('home.totalBalance (kaymak D10)', () => {
     it.each(Object.entries(BEKLENEN))('%s: home.totalBalance = %s', (kod, metin) => {
         const sozluk = JSON.parse(readFileSync(join(here, `${kod}.json`), 'utf8'))
         expect(sozluk.home?.totalBalance).toBe(metin)
+    })
+})
+
+// LCX ortaklik satiri (Gorev L1): Takas ekraninda teklifi LCX yurutuyorsa "Powered by LCX DEX". en / tr brief metni; diger 10 dil
+// makine cevirisi (sahip gozden gecirecek): dolu, marka "LCX DEX" aynen yazili, Ingilizce metinden farkli.
+describe('swap.poweredByLcx (Gorev L1)', () => {
+    const DILLER = ['en', 'tr', 'de', 'es', 'fr', 'id', 'ja', 'ko', 'pt-BR', 'ru', 'vi', 'zh-CN']
+    const metinOf = (kod) => JSON.parse(readFileSync(join(here, `${kod}.json`), 'utf8')).swap?.poweredByLcx
+    it('12 dil dosyasinin hepsinde var', () => {
+        const kodlar = readdirSync(here).filter((ad) => ad.endsWith('.json')).map((ad) => ad.slice(0, -'.json'.length)).sort()
+        expect(kodlar).toEqual([...DILLER].sort())
+        for (const kod of DILLER) expect(typeof metinOf(kod), kod).toBe('string')
+    })
+    it('en ve tr birebir', () => {
+        expect(metinOf('en')).toBe('Powered by LCX DEX')
+        expect(metinOf('tr')).toBe('LCX DEX ile')
+    })
+    it.each(DILLER.filter((kod) => kod !== 'en' && kod !== 'tr'))('%s: dolu, "LCX DEX" aynen, Ingilizceden farkli', (kod) => {
+        const metin = metinOf(kod)
+        expect(metin.trim()).not.toBe('')
+        expect(metin).toContain('LCX DEX')
+        expect(metin).not.toBe('Powered by LCX DEX')
     })
 })

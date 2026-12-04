@@ -60,6 +60,9 @@ const props = defineProps({
     networks: { type: String, default: '' },
     // LCX ihraccisi -> bu sirketin o ihraccideki aglari, virgulle (katalog satirlarindan; { ondo: 'BNB Smart Chain' })
     lcxNetworks: { type: Object, default: () => ({}) },
+    // LCX ihraccisi -> true: o ihraccinin satiri referanssiz (Chainlink referans fiyati yok). Yalniz o ihraccinin "how" / "closed" hucreleri
+    // referanssiz metne gecer. Prototipsiz ya da duz nesne; `Object.hasOwn` ile okunur ({ ondo: true }).
+    lcxUnref: { type: Object, default: () => ({}) },
     // Su an secili ihracci ('bstocks' | 'xstocks' | LCX ihraccisi | null): mini karti vurgulanir
     selected: { type: String, default: null },
 })
@@ -77,6 +80,9 @@ const emit = defineEmits(['close'])
 const ROWS = ['network', 'how', 'closed']
 // LCX sutununun "how" / "closed" hucreleri (tek metin: butun LCX ihraccilari ayni yoldan islem gorur). Satir anahtari ROWS'tan gelir.
 const LCX_CELL_KEYS = { how: 'stockIssuer.diff.cell.how.lcx', closed: 'stockIssuer.diff.cell.closed.lcx' }
+// Referanssiz LCX satirinin hucreleri (ozellik A, spec 5.4): bu ihraccinin satirinda Chainlink referansi yok, her teklif tokenin piyasa fiyatiyla
+// karsilastirilir ve alim sinirlidir. Eski LCX metinleri (yukaridaki) degismez; referansli ihracci onlarda kalir.
+const LCX_UNREF_CELL_KEYS = { how: 'stockIssuer.diff.cell.how.lcxUnref', closed: 'stockIssuer.diff.cell.closed.lcxUnref' }
 const NO_NETWORK = '—'
 const { t } = useI18n()
 
@@ -91,9 +97,11 @@ function networkCell(list) {
         ? t('stockIssuer.diff.cell.network.xstocksOne', { network: list })
         : t('stockIssuer.diff.cell.network.xstocks', { networks: list })
 }
+// LCX hucre anahtari: referanssiz ihracci (`lcxUnref[issuer] === true`, YALNIZ kendi ozelligi) yeni, aksi eski anahtar.
+const lcxCellKey = (issuer, k) => (Object.hasOwn(props.lcxUnref, issuer) && props.lcxUnref[issuer] === true ? LCX_UNREF_CELL_KEYS : LCX_CELL_KEYS)[k]
 function cell(issuer, k) {
     if (isLcxIssuer(issuer)) {
-        if (k !== 'network') return t(LCX_CELL_KEYS[k])
+        if (k !== 'network') return t(lcxCellKey(issuer, k))
         const list = Object.hasOwn(props.lcxNetworks, issuer) ? String(props.lcxNetworks[issuer] ?? '') : ''
         return list.trim() === '' ? NO_NETWORK : networkCell(list)
     }

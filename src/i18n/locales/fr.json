@@ -1413,6 +1413,7 @@
       "retry": "Réessayer",
       "atsBlocked": "Frais ATS non couverts",
       "confirmImpact": "Confirmer l'impact sur le prix",
+      "confirmUnref": "Cochez la case pour continuer",
       "useMin": "Utiliser le minimum",
       "useBalance": "Utiliser tout le solde"
     },
@@ -1539,12 +1540,19 @@
       "SWAP_REVERTED": "La transaction n'a pas été exécutée sur la blockchain (le prix a peut-être bougé), réessayez. Des frais de réseau ont peut-être été prélevés.",
       "CHAIN_UNSUPPORTED": "Cette action n'est pas prise en charge",
       "REF_PRICE_OFF": "Le prix est plus de 1 % moins bon que le prix de référence. Essayez un montant plus petit ou réessayez plus tard.",
+      "REF_PRICE_OFF_CLOSED": "Le marché est fermé. Le prix est mesuré par rapport à la dernière clôture et s'en écarte actuellement de plus de 1 %. Réessayez à l'ouverture du marché.",
       "NO_REFERENCE_PRICE": "Il n'y a pas de prix de référence pour cette action pour le moment, la négociation est donc suspendue.",
       "INSUFFICIENT_LIQUIDITY": "Il n'y a pas assez de liquidité pour ce montant.",
       "RWA_EXCLUDED": "Cette action ne peut pas être négociée pour le moment.",
       "ISSUER_MISMATCH": "Les informations de l'action ne correspondaient pas, l'opération a donc été arrêtée par sécurité.",
       "LCX_UNAVAILABLE": "La négociation d'actions est temporairement indisponible. Réessayez plus tard.",
-      "LCX_TX_REJECTED": "La transaction n'a pas passé le contrôle de sécurité et n'a pas été envoyée."
+      "LCX_TX_REJECTED": "La transaction n'a pas passé le contrôle de sécurité et n'a pas été envoyée.",
+      "SLIPPAGE_LIMIT": "La tolérance de slippage dépasse 20 %. Cette action se négocie avec un slippage maximal de 20 % ; réduisez-la dans les paramètres d'échange.",
+      "UNREF_CAP": "Ce montant dépasse la limite par opération pour cette action. Essayez un montant plus petit.",
+      "UNREF_PRICE_OFF": "Le prix du pool et le prix du marché ne correspondent pas pour le moment. Essayez un montant plus petit ou réessayez plus tard.",
+      "UNREF_COST": "Le coût total de cette opération est trop élevé. Essayez un montant plus petit.",
+      "UNREF_BUY_PAUSED": "L'achat de cette action est suspendu pour le moment. La vente fonctionne toujours.",
+      "UNREF_ACK": "Lisez et acceptez d'abord l'avertissement."
     }
   },
   "atsSale": {
@@ -1601,6 +1609,7 @@
     "unsupportedChainDesc": "L'échange n'est pas disponible sur ce réseau. Passez à un réseau pris en charge pour continuer.",
     "quoteFailed": "Impossible de récupérer le devis",
     "quoteFailedDesc": "La demande de devis a échoué. Vérifiez votre connexion et réessayez.",
+    "poweredByLcx": "Propulsé par LCX DEX",
     "lcx": {
       "belowTolerance": "Cet échange est actuellement éloigné du prix équitable. Essayez un montant plus petit.",
       "offPeg": "La cryptomonnaie que vous recevriez s'écarte nettement de 1 dollar en ce moment ; l'échange a été arrêté.",
@@ -2152,6 +2161,19 @@
     "label": "Choix du réseau",
     "single": "Réseau : {network}"
   },
+  "stockUnref": {
+    "badge": "Pas de prix de référence",
+    "sellOnly": "Vente seulement",
+    "body": "Cette action n'a pas de prix de référence indépendant. Le portefeuille compare seulement chaque cotation au prix de marché propre du jeton (CoinGecko) et limite chaque achat à {cap}. Si ce marché s'est éloigné du vrai prix de l'action, par exemple pendant un week-end, le portefeuille ne peut pas le voir.",
+    "bodySell": "Cette action n'a pas de prix de référence indépendant. Le portefeuille compare seulement chaque cotation au prix de marché propre du jeton (CoinGecko). Une vente n'est pas bloquée ; vous êtes averti lorsque le prix est loin de ce prix de marché. Si ce marché s'est éloigné du vrai prix de l'action, par exemple pendant un week-end, le portefeuille ne peut pas le voir.",
+    "ack": "J'ai compris : cette action n'a pas de prix de référence indépendant.",
+    "marketPrice": "Prix du marché (CoinGecko)",
+    "marketGap": "Écart avec le prix du marché : {pct}",
+    "warn": {
+      "price": "Ce prix est loin du prix du marché ou coûte cher. Vous pouvez quand même vendre ; vérifiez d'abord le montant.",
+      "noMarket": "Le prix du marché n'a pas pu être vérifié pour le moment."
+    }
+  },
   "stockIssuer": {
     "bstocks": "bStocks",
     "xstocks": "xStocks",
@@ -2193,12 +2215,14 @@
         "how": {
           "bstocks": "Achat et vente instantanés",
           "xstocks": "Vous passez un ordre et il s'exécute dès qu'il est mis en correspondance. Jusqu'à 30 min",
-          "lcx": "Se négocie sur LCX Liberty DEX. Chaque prix est comparé à un prix de référence Chainlink (au plus 1 % moins favorable)."
+          "lcx": "Se négocie sur LCX Liberty DEX. Chaque prix est comparé à un prix de référence Chainlink (au plus 1 % moins favorable).",
+          "lcxUnref": "Se négocie sur LCX Liberty DEX. Cette action n'a pas de prix de référence Chainlink. Chaque cotation est comparée au prix du marché du jeton (CoinGecko). Chaque achat est limité."
         },
         "closed": {
           "bstocks": "Ouvert 24h/24, 7j/7. Le prix peut s'écarter un peu du prix réel",
           "xstocks": "L'achat est fermé, la vente est ouverte",
-          "lcx": "Vous pouvez négocier pendant que le marché américain est fermé ; la référence est le dernier cours de clôture."
+          "lcx": "Vous pouvez négocier pendant que le marché américain est fermé ; la référence est le dernier cours de clôture.",
+          "lcxUnref": "Vous pouvez négocier pendant que le marché américain est fermé. Mais le prix du jeton peut s'écarter de la dernière clôture de l'action. Le portefeuille ne peut pas le voir."
         }
       },
       "networksFallback": "Ethereum, BNB Smart Chain ou Arbitrum One",

@@ -292,3 +292,75 @@ describe('LCX satiri (Gorev 11)', () => {
     expect(Number.isFinite(new Date(updatedAtMs(8.64e15)).getTime())).toBe(true)
   })
 })
+
+// Gorev 13: referanssiz LCX satiri. Gorunen fiyat CoinGecko piyasa fiyatidir (LCX / Chainlink referansi DEGIL): etiket 'coingecko',
+// "Chainlink (LCX)" yazilmaz. Dayanagi olmayan satirda (`underlying` null) baslik ticker'i sembole duser: ekran `ticker.slice(0, 1)` okur.
+describe('referanssiz LCX satiri: fiyat etiketi ve baslik (Gorev 13)', () => {
+  const UNREF_CFG = { mode: 'on', capUsd: 1000, sellCapUsd: 0, maxSlippageBps: 200 }
+  const NOW_MS = 1_795_362_000_000 // marketUpdatedAt'ten 60 sn sonra
+  const HIMSC = {
+    chainId: 8453, address: `0x${'c3'.repeat(20)}`, symbol: 'HIMSC', name: 'Hims & Hers Health (Coinbase Tokenized Stocks)', decimals: 8,
+    issuer: 'coinbase', underlying: 'HIMS', category: 'stocks', priceUsd: null, priceSource: null, priceUpdatedAt: null,
+    marketHours: 'us_equities', depthUsd: 31250.5, referenced: false, mode: 'full', marketUsd: 15.34, marketUpdatedAt: 1_795_361_940,
+  }
+  const unrefRow = (over, now = NOW_MS) => {
+    setLcxStockRows([{ ...HIMSC, ...over }], { usEquitiesOpen: true, unref: UNREF_CFG, now })
+    return lcxStockRows()[0]
+  }
+  afterEach(() => _resetLcxStockRows())
+
+  it('priceModel: fiyat tutuldu -> piyasa fiyati, etiket coingecko, 24s degisim ve grafik bolen yok, guncelleme zamani satirdan', () => {
+    const row = unrefRow({})
+    expect(row.referenced).toBe(false)
+    expect(priceModel({ entry: row, record: undefined, multiplier: null })).toEqual({
+      priceUsd: 15.34, change24h: null, priceSource: 'coingecko', chartDivisor: undefined, updatedAt: 1795361940,
+    })
+  })
+
+  // Final inceleme cli-ui-i18n-4: gosterilecek fiyat yoksa kaynak etiketi de yok (statik satirdaki kural: bayat fiyat etiket DOGURMAZ).
+  it('priceModel: fiyat dustu (damga 30 dk\'dan eski) -> priceUsd null (tire) ve etiket YOK (priceSource null)', () => {
+    const row = unrefRow({}, NOW_MS + 31 * 60 * 1000)
+    expect(row.priceUsd).toBeNull()
+    expect(priceModel({ entry: row, record: undefined, multiplier: null })).toMatchObject({ priceUsd: null, priceSource: null })
+  })
+
+  it('priceModel: marketUsd yok (CoinGecko fiyati yok) -> priceUsd null ve priceSource null; sell_only satirda da', () => {
+    for (const mode of ['full', 'sell_only']) {
+      const row = unrefRow({ marketUsd: null, mode })
+      expect(row.referenced, mode).toBe(false)
+      expect(priceModel({ entry: row, record: undefined, multiplier: null }), mode).toEqual({
+        priceUsd: null, change24h: null, priceSource: null, chartDivisor: undefined, updatedAt: null,
+      })
+    }
+  })
+
+  it('priceModel: sell_only referanssiz satir da coingecko; sunucu kaydi ya da carpan fiyati / etiketi DEGISTIRMEZ', () => {
+    const row = unrefRow({ mode: 'sell_only' })
+    expect(row.mode).toBe('sell_only')
+    const rec = { market_data: { priceUSD: 1, change: { h24: 9 } }, price_source: 'atlas', price_updated_at: new Date().toISOString() }
+    const m = priceModel({ entry: row, record: rec, multiplier: ONE * 2n })
+    expect(m.priceUsd).toBe(15.34)
+    expect(m.priceSource).toBe('coingecko')
+    expect(m.change24h).toBeNull()
+  })
+
+  it('priceModel: referansli LCX satiri hala lcx (etiket yalniz referanssiz satirda degisir)', () => {
+    setLcxStockRows([{
+      category: 'stocks', priceSource: 'Chainlink', priceUpdatedAt: 1795071867, marketHours: 'us_equities', depthUsd: 1000, decimals: 8, priceUsd: 388.61280861,
+      chainId: 8453, address: '0xb2000000000000000000001e800a7f5189430cD0', symbol: 'TSLAC', name: 'Tesla (Coinbase Tokenized Stocks)', issuer: 'coinbase', underlying: 'TSLA',
+    }], { usEquitiesOpen: true })
+    const row = lcxStockRows()[0]
+    expect(row.referenced).toBeUndefined()
+    expect(priceModel({ entry: row, record: undefined, multiplier: null }).priceSource).toBe('lcx')
+  })
+
+  it('headerModel: dayanagi olmayan satir (underlying null) -> ticker sembol (HIMSC), ad satirin adi; dayanakli satir degismez', () => {
+    const row = unrefRow({ underlying: null })
+    expect(row.underlying).toBeNull()
+    expect(row.mode).toBe('sell_only') // dayanaksiz satir sell_only'ye iner
+    expect(headerModel(row, sameChainOptions(row, { lcxEnabled: true }))).toMatchObject({ name: row.name, ticker: 'HIMSC' })
+    expect(headerModel(row).ticker.slice(0, 1)).toBe('H')
+    const dayanakli = unrefRow({})
+    expect(headerModel(dayanakli, sameChainOptions(dayanakli, { lcxEnabled: true })).ticker).toBe('HIMS')
+  })
+})

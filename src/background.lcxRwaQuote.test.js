@@ -82,7 +82,7 @@ const TSLAC_ROW = {
     priceUpdatedAt: 1795071867, marketHours: 'us_equities', depthUsd: 252144.395038,
 }
 // Zamanlar KULLANILDIGI ANDA hesaplanir (modul yuklenirken degil): agir bir acilis tazelik / rozet sinirini cevirmesin.
-const storedRows = (rows = [TSLAC_ROW]) => ({ fetchedAt: Date.now() - 30_000, asOf: Date.now() - 40_000, usEquitiesOpen: false, rows })
+const storedRows = (rows = [TSLAC_ROW]) => ({ v: 2, fetchedAt: Date.now() - 30_000, asOf: Date.now() - 40_000, usEquitiesOpen: false, rows })
 
 let bg
 // `rows`: depodaki satirlar (null: depo bos). Satirlar BELLEKTE degildir: servis isci yeni kalkmis gibi, arka plan teklif aninda
@@ -206,15 +206,99 @@ describe('SWAP_QUOTE RWA: bayrak ve gizli mod', () => {
         noLcxNoLegacy()
     })
 
-    it('2c. bayrak acik ama LCX agi olmayan zincir (Celo) ya da kayma araligi disi: LCX_UNAVAILABLE, fetch yok', async () => {
+    it('2c. bayrak acik ama LCX agi olmayan zincir (Celo): LCX_UNAVAILABLE, fetch yok; kayma yuksek olsa da (kayma ipucu yalniz LCX agi icin)', async () => {
         await boot()
 
         const celo = await bg.call(buyMsg({ chainId: 42220 }))
-        const wide = await bg.call(buyMsg({ slippage: 50 }))
+        const celoWide = await bg.call(buyMsg({ chainId: 42220, slippage: 25 }))
 
         expect(celo.code).toBe('LCX_UNAVAILABLE')
-        expect(wide.code).toBe('LCX_UNAVAILABLE')
+        expect(celoWide.code).toBe('LCX_UNAVAILABLE')
         noLcxNoLegacy()
+    })
+})
+
+// KAYMA SINIRI IPUCU: LCX en fazla %20 (2000 bps) kayma kabul eder. Kullanicinin Takas ekranindaki kayma ayari bunu asarsa hisse yolu
+// "hizmet kullanilamiyor" (LCX_UNAVAILABLE) yerine LCX_SLIPPAGE_LIMIT doner: hizmet acik, sorun kullanicinin ayari. YALNIZ hisse yolu;
+// genel takas yolu (lcxQuoteResponse) degismez (bkz. background.lcxQuote.test.js: kayma 50 bugunku yola duser).
+describe('SWAP_QUOTE RWA: kayma siniri ipucu (LCX_SLIPPAGE_LIMIT)', () => {
+    // Kapi: ihracci kapisi (evaluateIssuer) RWA dalinin icinde sorulur ve burada hic sorulmamali. Katalog kapisi (evaluate) ise swapQuote'ta
+    // RWA dalindan ONCE sorulur (3e; Gizli Hesap ve her LCX_UNAVAILABLE yolunda da bugun boyle): bu degisikligin konusu degil, asilmaz.
+    const nothingAsked = () => {
+        noLcxNoLegacy()
+        expect(issuerGateMock).not.toHaveBeenCalled()
+        expect(order).toEqual([])
+        expect(decimalsMock).not.toHaveBeenCalled()
+    }
+
+    it('13. kayma 20 un uzerinde (alim, satis; sayi ve dizge; 20.01 dahil): LCX_SLIPPAGE_LIMIT { error, code }; LCX e istek yok, kapi sorulmaz', async () => {
+        await boot()
+
+        for (const m of [buyMsg({ slippage: 25 }), sellMsg({ slippage: 25 }), buyMsg({ slippage: '25' }), buyMsg({ slippage: 50 }), buyMsg({ slippage: 20.01 })]) {
+            const res = await bg.call(m)
+            expect(res, String(m.message.slippage)).toEqual({ error: 'LCX_SLIPPAGE_LIMIT', code: 'LCX_SLIPPAGE_LIMIT' })
+        }
+
+        nothingAsked()
+        expect(rowWrites()).toHaveLength(0)
+    })
+
+    it('13b. kayma tam 20 (sinir dahil): normal yol; teklif 2000 bps ile istenir, kapi sorulur', async () => {
+        await boot()
+
+        const res = await bg.call(buyMsg({ slippage: 20 }))
+
+        expect(res.success).toBe(true)
+        expect(quoteMock).toHaveBeenCalledTimes(1)
+        expect(quoteMock).toHaveBeenCalledWith({
+            kind: 'rwa', chainId: 8453, tokenIn: USDC, tokenOut: TSLAC, amountIn: '2000000', slippageBps: 2000,
+        })
+        expect(issuerGateMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('13c. kayma 0, negatif ya da sayi degil: LCX_UNAVAILABLE (kayma ipucu degil); fetch yok', async () => {
+        await boot()
+
+        for (const slippage of [0, -5, 'abc', '', NaN, 'Infinity', Infinity, null, undefined, [25], { a: 25 }]) {
+            const res = await bg.call(buyMsg({ slippage }))
+            expect(res.code, String(slippage)).toBe('LCX_UNAVAILABLE')
+        }
+
+        nothingAsked()
+    })
+
+    it('13d. Gizli Hesap imzacisi + kayma 25: LCX_UNAVAILABLE (Gizli Hesap tan LCX e hicbir sey gitmez; kayma kontrolu ondan sonra gelir)', async () => {
+        await boot(GIZLI, { privacyFlag: 'false' })
+        expect(bg.localStore.active_account.key).toBe(GIZLI.key)
+
+        for (const m of [buyMsg({ slippage: 25 }), sellMsg({ slippage: 25 })]) {
+            const res = await bg.call(m)
+            expect(res.code).toBe('LCX_UNAVAILABLE')
+        }
+
+        nothingAsked()
+        expect(rowWrites()).toHaveLength(0)
+    })
+
+    it('13e. bayrak kapali + kayma 25: LCX_UNAVAILABLE (bugunku gibi); hicbir fetch, yukleme, kapi yok', async () => {
+        flag.on = false
+        await boot()
+
+        const res = await bg.call(buyMsg({ slippage: 25 }))
+
+        expect(res.code).toBe('LCX_UNAVAILABLE')
+        nothingAsked()
+        expect(rowReads()).toHaveLength(0)
+    })
+
+    it('13f. genel takas (lcxKind yok) hisse olmayan cift, kayma 25: kayma ipucu YOK, bugunku yola duser', async () => {
+        await boot()
+
+        const res = await bg.call(generalMsg({ inTokenAddress: USDC, outTokenAddress: WETH, slippage: 25 }))
+
+        expect(res.code).toBeUndefined()
+        expect(res).toEqual({ success: true, data: LEGACY })
+        expect(quoteMock).not.toHaveBeenCalled()
     })
 })
 
@@ -504,6 +588,19 @@ describe('SWAP_QUOTE RWA: red ve ulasilamazlik (yedek yok)', () => {
         expect(decimalsMock).not.toHaveBeenCalled()
     })
 
+    it('8a. kapali piyasa reddi: lcxDetails.marketOpen false (kesin boolean) motora KAYBOLMADAN gecer (REF_PRICE_OFF_CLOSED bunu okur)', async () => {
+        const details = { marketOpen: false, refusalReason: 'below_tolerance', refDeviationBps: -109.93, maxRefDeviationBps: 100 }
+        quoteMock.mockRejectedValue(new LcxRefusalError('below_tolerance', details))
+        await boot()
+
+        const res = await bg.call(buyMsg())
+
+        expect(res.code).toBe('LCX_REFUSED')
+        expect(res.lcxCode).toBe('below_tolerance')
+        expect(res.lcxDetails).toEqual(details)
+        expect(res.lcxDetails.marketOpen).toBe(false)
+    })
+
     it('8b. no_route ve use_rwa dahil HER red LCX_REFUSED (genel takastaki no_route yedegi RWA da YOK)', async () => {
         await boot()
         for (const code of ['no_route', 'use_rwa', 'off_reference', 'unreferenced', 'market_closed']) {
@@ -654,7 +751,7 @@ describe('SWAP_QUOTE RWA: servis isci acikken depodaki daha yeni liste (test 12)
     const NVDAC_ROW = { ...TSLAC_ROW, address: NVDAC, symbol: 'NVDAC', name: 'NVIDIA (Coinbase Tokenized Stocks)', underlying: 'NVDA' }
     // Fikstur teklifi NVDAC icin: TSLAC adresi (buyuk / kucuk harf) NVDAC ile degisir.
     const nvdaQuote = () => JSON.parse(JSON.stringify(rwaBuy.data).replace(/0xb2000000000000000000001e800a7f5189430cD0/gi, NVDAC))
-    const record = (rows, ageMs) => ({ fetchedAt: Date.now() - ageMs, asOf: Date.now() - ageMs, usEquitiesOpen: false, rows })
+    const record = (rows, ageMs) => ({ v: 2, fetchedAt: Date.now() - ageMs, asOf: Date.now() - ageMs, usEquitiesOpen: false, rows })
 
     it('12. TSLAC yuklu; depoya yeni hisse (NVDAC) iceren DAHA YENI kayit yazilir -> sonraki teklif yeni hisseyi gorur (LCX_QUOTE_MISMATCH degil)', async () => {
         await boot(A, { rows: record([TSLAC_ROW], 30_000) })

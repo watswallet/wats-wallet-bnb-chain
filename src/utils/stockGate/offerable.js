@@ -5,16 +5,22 @@
 // (fiyat, bakiye, Varliklar tohumu tam katalogdan beslenir).
 //
 // Bu dosyanin TEK yazari Task 43'tur; Task 44-46 (StockDetail, StockTrade, Takas / Kopru) yalniz tuketir.
-import { isGeneralSwapOutputExcluded, stockOutputIssuer, stocksByChain } from '../tokenizedStocks'
+import { isGeneralSwapOutputExcluded, isSellOnlyRow, stockOutputIssuer, stocksByChain } from '../tokenizedStocks'
 
-/** Uygun ihraccinin ya da elde tutulan satirlar (sira korunur). Tutulan uygun olmayan satir KORUNUR (K35). */
+/**
+ * Uygun ihraccinin ya da elde tutulan satirlar (sira korunur). Tutulan uygun olmayan satir KORUNUR (K35).
+ * Ikinci suzgec: `sell_only` satir (referanssiz, alimi kapali) YALNIZ elde tutuluyorsa gorunur; ihraccisi uygun olsa da tutulmayan
+ * `sell_only` satir listede yer almaz.
+ */
 export function offerableRows(rows, { isAvailable, isHeld }) {
-    return rows.filter((row) => isAvailable(row.issuer) || isHeld(row))
+    return rows
+        .filter((row) => isAvailable(row.issuer) || isHeld(row))
+        .filter((row) => !isSellOnlyRow(row) || isHeld(row))
 }
 
-/** Listede en az bir satirin ihraccisi uygunsa Al sunulabilir (tutma Al icin sayilmaz). */
+/** Listede ihraccisi uygun ve `sell_only` OLMAYAN en az bir satir varsa Al sunulabilir (tutma Al icin sayilmaz). */
 export function canOfferBuy(rows, isAvailable) {
-    return rows.some((row) => isAvailable(row.issuer))
+    return rows.some((row) => isAvailable(row.issuer) && !isSellOnlyRow(row))
 }
 
 /**
@@ -38,15 +44,18 @@ export function holdsIssuer(rows, issuer, isHeld) {
  * Giris uzlastirmasi (Task 45): `current` satirinin ihraccisi uygunsa `current`; degilse AYNI sirket (underlying) +
  * AYNI agdaki uygun kardes satir; yoksa null. `rows` = ayni agdaki secenekler (sameChainOptions). Baska sirketin ya da
  * baska agin satiri ASLA secilmez; dayanagi olmayan satirlar birbirine eslesmez (mergeGroupRows ile ayni kural).
+ * `sell_only` satir alim satiri OLAMAZ: `current` `sell_only` ise ihraccisi uygun olsa da kardese bakilir ve `sell_only` kardes
+ * hicbir zaman secilmez.
  */
 export function buyRowFor(rows, current, isAvailable) {
     if (!current) return null
-    if (isAvailable(current.issuer)) return current
+    if (isAvailable(current.issuer) && !isSellOnlyRow(current)) return current
     if (!current.underlying) return null
     return rows.find((row) => row !== current
         && row.underlying === current.underlying
         && Number(row.chainId) === Number(current.chainId)
         && row.issuer !== current.issuer
+        && !isSellOnlyRow(row)
         && isAvailable(row.issuer)) ?? null
 }
 

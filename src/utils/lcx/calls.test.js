@@ -8,6 +8,7 @@ import {
     LcxExecError,
     LCX_EXEC_CODES,
     LCX_SHARED_CODES,
+    LCX_STOCK_CODES,
 } from './calls.js'
 import { LcxTxMismatchError, LCX_NATIVE, LCX_ROUTERS } from './routerGuard.js'
 import { LcxRefusalError, LcxUnavailableError } from './client.js'
@@ -294,5 +295,33 @@ describe('toLcxExecError / lcxErrorBody', () => {
             expect(toLcxExecError(e)).toBe(e)
             expect(Object.prototype.hasOwnProperty.call(TX_ERRORS, code), code).toBe(true)
         }
+    })
+
+    it('hisse yoluna ozgu LCX_SLIPPAGE_LIMIT kabul edilir, yanit { error, code }; ekran kodlari (LCX_EXEC_CODES) ve kart tablosu degismez', () => {
+        expect(LCX_STOCK_CODES).toEqual(['LCX_SLIPPAGE_LIMIT', 'LCX_UNREF_CAP', 'LCX_UNREF_ACK'])
+        const e = new LcxExecError('LCX_SLIPPAGE_LIMIT')
+        expect(e.code).toBe('LCX_SLIPPAGE_LIMIT')
+        expect(lcxErrorBody(e)).toEqual({ error: 'LCX_SLIPPAGE_LIMIT', code: 'LCX_SLIPPAGE_LIMIT' })
+        expect(toLcxExecError(e)).toBe(e)
+        // Hisse yolu bu kodu islem karti acilmadan dondurur ve ekranda motor hata anahtariyla (stockTrade.error.SLIPPAGE_LIMIT) gosterilir:
+        // genel Takas ekraninin alti kodu ve islem karti tablosu bu kodu tasimaz.
+        expect(LCX_EXEC_CODES).not.toContain('LCX_SLIPPAGE_LIMIT')
+        expect(LCX_SHARED_CODES).not.toContain('LCX_SLIPPAGE_LIMIT')
+        expect(Object.prototype.hasOwnProperty.call(TX_ERRORS, 'LCX_SLIPPAGE_LIMIT')).toBe(false)
+    })
+
+    it('referanssiz hisse kodlari LCX_UNREF_CAP ve LCX_UNREF_ACK: kabul edilir, yanit { error, code }; LCX_EXEC_CODES, LCX_SHARED_CODES ve TX_ERRORS\'ta yok', () => {
+        for (const code of ['LCX_UNREF_CAP', 'LCX_UNREF_ACK']) {
+            expect(LCX_STOCK_CODES, code).toContain(code)
+            const e = new LcxExecError(code)
+            expect(e.code, code).toBe(code)
+            expect(lcxErrorBody(e), code).toEqual({ error: code, code })
+            expect(toLcxExecError(e), code).toBe(e)
+            expect(LCX_EXEC_CODES, code).not.toContain(code)
+            expect(LCX_SHARED_CODES, code).not.toContain(code)
+            expect(Object.prototype.hasOwnProperty.call(TX_ERRORS, code), code).toBe(false)
+        }
+        expect(lcxErrorBody(new LcxExecError('LCX_UNREF_CAP'))).toEqual({ error: 'LCX_UNREF_CAP', code: 'LCX_UNREF_CAP' })
+        expect(Object.isFrozen(LCX_STOCK_CODES)).toBe(true)
     })
 })

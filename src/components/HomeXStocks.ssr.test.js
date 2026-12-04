@@ -95,11 +95,12 @@ afterEach(() => {
 })
 
 /** Home.vue'yu activeTab ZATEN 'stocks' iken render eder (HomeBStocks.ssr.test.js ile ayni kalip).
+ *  `acik` true ise ag secimi listesi acik cizilir (secenekler DOM'a girer);
  *  `pinia` verilirse AYNI ornek aktif yapilip kullanilir (ikinci mount ayni oturumu gorur, kaymak D5);
  *  verilmezse her cagri taze bir Pinia kurar. `chip` hic verilmezse 'all' yazilir; ACIKCA `undefined`
  *  verilirse hic yazilmaz (bilesen depodaki secimi gorur) -- varsayilan parametre ikisini ayiramazdi. */
 async function renderHome(secenekler = {}) {
-    const { chain = ETH_CHAIN, locale = 'en', importedTokens = {}, account = HESAP, pinia } = secenekler
+    const { chain = ETH_CHAIN, locale = 'en', importedTokens = {}, account = HESAP, pinia, acik = false } = secenekler
     const chip = 'chip' in secenekler ? secenekler.chip : 'all'
     const stub = installChromeStub({ currentNetwork: chain, active_account: account, imported_tokens: importedTokens, vaults: [] })
 
@@ -111,8 +112,11 @@ async function renderHome(secenekler = {}) {
     network.currentNetwork = chain
 
     const captured = captureInstance(app, 'Home', (instance) => { instance.setupState.activeTab = 'stocks'; if (chip !== undefined) instance.setupState.stockChipChoice = chip })
+    // Ag secimi ACILIR LISTE (ChainSelect): kapaliyken secenekler DOM'da yok. `acik` true ise listenin open ref'i render oncesi
+    // yazilir (DOM yok, tiklama atilamaz). `secici.instance` ChainSelect'in ic durumu (bayrak kapaliyken null).
+    const secici = captureInstance(app, 'ChainSelect', (instance) => { if (acik) instance.setupState.open = true })
     const html = await render(app)
-    return { html, captured, stub }
+    return { html, captured, stub, secici }
 }
 
 // SSR ciktisi sablon yorumlarini tasir: metin aramadan once temizlenir.
@@ -585,59 +589,91 @@ describe('Home.vue (SSR) - Hisseler: hesap degisimi (T16-GAP-5)', () => {
     })
 })
 
-describe('Home.vue (SSR) - Hisseler: ag cipleri', () => {
-    const cipler = (html) => (govdeOf(html).match(/<button[^>]*data-stock-chip[^>]*>[\s\S]*?<\/button>/g) || [])
-    const cipMetni = (cip) => cip.replace(/<[^>]*>/g, '').trim()
+describe('Home.vue (SSR) - Hisseler: ag secimi (acilir liste)', () => {
+    // Secenekler yalniz liste ACIKKEN DOM'da (renderHome({ acik: true })); kapaliyken tek dugme (tetik).
+    const secenekler = (html) => (govdeOf(html).match(/<button[^>]*role="option"[^>]*>[\s\S]*?<\/button>/g) || [])
+    const tetik = (html) => govdeOf(html).match(/<button[^>]*data-chain-select-trigger[^>]*>[\s\S]*?<\/button>/)?.[0] ?? null
+    const secenekMetni = (parca) => parca.replace(/<[^>]*>/g, '').trim()
     const basliklar = (html) => (govdeOf(html).match(/<div[^>]*data-stock-group-header[^>]*>[\s\S]*?<\/div>/g) || [])
 
-    it('bayrak acik: Tumu + Ethereum, BSC, Arbitrum sirasiyla; button + aria-pressed', async () => {
+    it('bayrak acik, liste kapali: TEK dugme (secili ag adi + ok), aria-haspopup=listbox, aria-expanded=false; secenekler DOM de yok', async () => {
         const { html } = await renderHome({ chain: POLYGON_CHAIN, chip: null })
-        const hepsi = cipler(html)
+        const govde = govdeOf(html)
 
-        expect(hepsi.map(cipMetni)).toEqual(['All', 'Ethereum', 'BNB Smart Chain', 'Arbitrum One'])
-        expect(hepsi.every((c) => c.startsWith('<button') && c.includes('aria-pressed') && c.includes('type="button"'))).toBe(true)
-        expect(hepsi[0]).toContain('aria-pressed="true"') // Polygon hissesiz -> Tumu
-        expect(hepsi.slice(1).every((c) => c.includes('aria-pressed="false"'))).toBe(true)
+        expect(govde).toContain('data-stock-chips')
+        expect(govde.match(/data-chain-select-trigger/g)).toHaveLength(1)
+        expect(secenekMetni(tetik(html))).toBe('All') // Polygon hissesiz -> Tumu
+        expect(tetik(html)).toContain('type="button"')
+        expect(tetik(html)).toContain('aria-haspopup="listbox"')
+        expect(tetik(html)).toContain('aria-expanded="false"')
+        expect(tetik(html)).toContain('<svg') // ok
+        expect(govde).not.toContain('role="listbox"')
+        expect(govde).not.toContain('role="option"')
+        expect(govde).not.toContain('data-chain-select-option')
         expect(basliklar(html)).toHaveLength(3)
     })
 
-    it('ag cipleri: her ag cipinde yuvarlak ag logosu (dogru src, alt = ag adi); Tumu cipinde logo yok', async () => {
-        const { html } = await renderHome({ chain: POLYGON_CHAIN, chip: null })
-        const hepsi = cipler(html)
+    it('bayrak acik, liste acik: Tumu + Ethereum, BSC, Arbitrum sirasiyla; role=option + aria-selected', async () => {
+        const { html } = await renderHome({ chain: POLYGON_CHAIN, chip: null, acik: true })
+        const hepsi = secenekler(html)
+
+        expect(govdeOf(html)).toMatch(/<div[^>]*role="listbox"[^>]*data-chain-select-list/)
+        expect(tetik(html)).toContain('aria-expanded="true"')
+        expect(hepsi.map(secenekMetni)).toEqual(['All', 'Ethereum', 'BNB Smart Chain', 'Arbitrum One'])
+        expect(hepsi.every((c) => c.startsWith('<button') && c.includes('type="button"') && c.includes('aria-selected'))).toBe(true)
+        expect(hepsi[0]).toContain('aria-selected="true"') // Polygon hissesiz -> Tumu
+        expect(hepsi.slice(1).every((c) => c.includes('aria-selected="false"'))).toBe(true)
+        expect(basliklar(html)).toHaveLength(3)
+    })
+
+    it('ag secimi: dugmede ve her ag satirinda yuvarlak ag logosu (dogru src, alt = ag adi); Tumu satirinda logo yok', async () => {
+        const { html } = await renderHome({ chain: BSC_CHAIN, chip: null, acik: true })
+        const hepsi = secenekler(html)
 
         expect(hepsi[0]).not.toContain('<img')
         for (const [i, id] of [1, 56, 42161].entries()) {
-            const cip = hepsi[i + 1]
-            expect(cip.match(/<img/g)).toHaveLength(1)
-            expect(cip).toContain(`src="${chainLogo(id)}"`)
-            expect(cip).toMatch(/alt="[^"]+"/)
-            expect(cip).toContain('w-4 h-4 rounded-full')
+            const satir = hepsi[i + 1]
+            expect(satir.match(/<img/g)).toHaveLength(1)
+            expect(satir).toContain(`src="${chainLogo(id)}"`)
+            expect(satir).toMatch(/alt="[^"]+"/)
+            expect(satir).toContain('w-4 h-4')
+            expect(satir).toContain('rounded-full')
         }
+        // BSC secili: dugmede de BSC logosu ve adi
+        expect(tetik(html)).toContain(`src="${chainLogo(56)}"`)
+        expect(secenekMetni(tetik(html))).toBe('BNB Smart Chain')
+        // Tumu secili: dugmede logo yok
+        const tumu = await renderHome({ chain: POLYGON_CHAIN, chip: null })
+        expect(tetik(tumu.html)).not.toContain('<img')
     })
 
-    it('Turkce: Tumu anahtari tr dilinde', async () => {
-        const { html } = await renderHome({ chain: POLYGON_CHAIN, locale: 'tr', chip: null })
+    it('Turkce: Tumu anahtari tr dilinde (dugmede ve listede)', async () => {
+        const { html } = await renderHome({ chain: POLYGON_CHAIN, locale: 'tr', chip: null, acik: true })
 
-        expect(cipMetni(cipler(html)[0])).toBe('Tümü')
+        expect(secenekMetni(secenekler(html)[0])).toBe('Tümü')
+        expect(secenekMetni(tetik(html))).toBe('Tümü')
     })
 
     it('baslangic secimi aktif ag hisseliyse o ag: yalniz o agin bolumu', async () => {
-        const { html } = await renderHome({ chain: BSC_CHAIN, chip: null })
+        const { html } = await renderHome({ chain: BSC_CHAIN, chip: null, acik: true })
 
-        expect(cipler(html)[2]).toContain('aria-pressed="true"')
+        expect(secenekler(html)[2]).toContain('aria-selected="true"')
+        expect(secenekler(html).filter((c) => c.includes('aria-selected="true"'))).toHaveLength(1)
+        expect(secenekMetni(tetik(html))).toBe('BNB Smart Chain')
         expect(basliklar(html)).toHaveLength(1)
         expect(satirlar(html, 'GOOGL')).toHaveLength(1)
         expect(satirlar(html, 'MSTR')).toHaveLength(1) // yalniz BSC kopyasi
     })
 
     it('Tumu secili: tum bolumler, aktif ag hisseli olsa bile', async () => {
-        const { html } = await renderHome({ chain: BSC_CHAIN, chip: 'all' })
+        const { html } = await renderHome({ chain: BSC_CHAIN, chip: 'all', acik: true })
 
         expect(basliklar(html)).toHaveLength(3)
-        expect(cipler(html)[0]).toContain('aria-pressed="true"')
+        expect(secenekler(html)[0]).toContain('aria-selected="true"')
+        expect(secenekMetni(tetik(html))).toBe('All')
     })
 
-    it('cip secimi listeyi suzer ama aktif agi DEGISTIRMEZ (ag gecisi cagrisi yok)', async () => {
+    it('ag secimi listeyi suzer ama aktif agi DEGISTIRMEZ (ag gecisi cagrisi yok)', async () => {
         const { html } = await renderHome({ chain: ETH_CHAIN, chip: 42161 })
 
         expect(basliklar(html)).toHaveLength(1)
@@ -647,11 +683,31 @@ describe('Home.vue (SSR) - Hisseler: ag cipleri', () => {
         expect(networkStore().currentNetwork.chainId).toBe(1)
     })
 
-    it('cip tiklamasi YALNIZ secimi yazar (kaynak kilidi: ag degistirme cagrisi yok)', () => {
+    it('ag secimi YALNIZ secimi yazar (kaynak kilidi: ag degistirme cagrisi yok)', () => {
         const kaynak = readFileSync(new URL('./Home.vue', import.meta.url), 'utf8')
-        const blok = kaynak.match(/<button[^>]*data-stock-chip[\s\S]*?>/)[0]
+        const etiket = kaynak.match(/<ChainSelect[\s\S]*?\/>/)[0]
 
-        expect(blok).toContain('@click="stockChipChoice = chip"')
+        expect(etiket).toContain('@pick="stockChipChoice = $event"')
+        expect(etiket).not.toContain('applyNetworkChange')
+    })
+
+    it('bir ag satirina basinca secim yazilir (pageStore), liste kapanir, aktif ag DEGISMEZ', async () => {
+        const pinia = createTestPinia()
+        const { captured, secici } = await renderHome({ chain: ETH_CHAIN, chip: 'all', pinia, acik: true })
+        const st = captured.instance.setupState
+        expect(st.stockChipSelected).toBe('all')
+
+        secici.instance.setupState.choose({ value: 56 }) // BSC satirina basma
+
+        expect(st.stockChipChoice).toBe(56)
+        expect(pageStore().stockChip).toBe(56)
+        expect(st.stockChipSelected).toBe(56)
+        expect(secici.instance.setupState.open).toBe(false)
+        expect(applyNetworkChangeMock).not.toHaveBeenCalled()
+        expect(networkStore().currentNetwork.chainId).toBe(1)
+
+        secici.instance.setupState.choose({ value: 'all' }) // Tumu satirina basma: metin degeri aynen yazilir
+        expect(st.stockChipChoice).toBe('all')
     })
 
     it('satira basinca secim dondurulur: Tumu iken ag gecince filtre yeni aga KAYMAZ', async () => {
@@ -671,10 +727,11 @@ describe('Home.vue (SSR) - Hisseler: ag cipleri', () => {
         await renderHome({ chain: ETH_CHAIN, chip: 56, pinia })
         expect(pageStore().stockChip).toBe(56)
 
-        const { html, captured } = await renderHome({ chain: ETH_CHAIN, chip: undefined, pinia })
+        const { html, captured } = await renderHome({ chain: ETH_CHAIN, chip: undefined, pinia, acik: true })
 
         expect(captured.instance.setupState.stockChipChoice).toBe(56)
-        expect(cipler(html)[2]).toContain('aria-pressed="true"') // aktif ag Ethereum olsa da BSC secili kalir
+        expect(secenekler(html)[2]).toContain('aria-selected="true"')
+        expect(secenekMetni(tetik(html))).toBe('BNB Smart Chain') // aktif ag Ethereum olsa da BSC secili kalir
         expect(basliklar(html)).toHaveLength(1)
     })
 

@@ -221,6 +221,25 @@ describe('StockDetail.vue -- LCX satiri: ihracci adi (test 4)', () => {
     })
 })
 
+// Gorev L1: LCX satirinin logosu depodaki logo tablosundan (data/lcxStockLogos.json); Hisseler listesi ve islem ekraniyla ayni gorsel.
+describe('StockDetail.vue -- LCX satiri: baslik logosu (Gorev L1)', () => {
+    const TSLAC_LOGO = 'https://coin-images.coingecko.com/coins/images/102178285/large/tsla-200.png?1789234081'
+    const logoTag = (html) => (html.match(/<img[^>]*data-stock-logo[^>]*>/) ?? [''])[0]
+
+    it('tablodaki LCX satiri: baslikta <img data-stock-logo> sirket logosu (large); bas harf yok', async () => {
+        const html = await mount()
+        expect(logoTag(html)).toContain(`src="${TSLAC_LOGO}"`)
+        expect(html).not.toMatch(/<span class="text-sm font-extrabold[^"]*">T<\/span>/)
+    })
+
+    it('logosuz LCX satiri (tabloda yok, ayni dayanakli kardes yok): bas harf, img yok', async () => {
+        const SONYC = { ...TSLAC, address: '0x' + 'd5'.repeat(20), symbol: 'SONYC', name: 'Sony (Coinbase Tokenized Stocks)', underlying: 'SONY' }
+        const html = await mount({ raw: SONYC })
+        expect(html).not.toContain('data-stock-logo')
+        expect(html).toMatch(/<span class="text-sm font-extrabold[^"]*">S<\/span>/)
+    })
+})
+
 describe('StockDetail.vue -- kaynak kilitleri (test 7)', () => {
     const RAW = readFileSync(resolve(HERE, 'StockDetail.vue'), 'utf8')
     const src = yorumsuz(RAW)

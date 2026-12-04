@@ -1,10 +1,14 @@
 // LCX HISSE SATIRLARI -- GET /lcx/stocks sonucunun chrome.storage.local onbellegi ve dinamik katalog katmaninin yukleyicisi
 // (Bolum 2). Katalog katmani tokenizedStocks.js'tedir (setLcxStockRows); bu modul onu depodan ve agdan besler.
 //
-// Depo kaydi (LCX_STOCK_ROWS_KEY): { fetchedAt: ms, asOf: ms|null, usEquitiesOpen: boolean, rows: SUNUCU SATIRLARI }.
+// Depo kaydi (LCX_STOCK_ROWS_KEY): { v: 2, fetchedAt: ms, asOf: ms|null, usEquitiesOpen: boolean, rows: SUNUCU SATIRLARI, unref }.
 // Satirlar HAM (sunucu bicimi) saklanir ve her yuklemede yeniden dogrulanir: dogrulama kurallari degisirse eski kayit
 // kendiliginden yeni kurala uyar. `asOf` listenin LCX'ten yuklendigi an; `usEquitiesOpen` o kadar bayat olabilir (sunucu
 // son iyi listeyi 24 saate dek sunar), bu yuzden ikisi birlikte tutulur.
+// `unref`: liste yanitindaki `unreferenced` ayari (fetchLcxStocks normallestirir) ya da null (eski sunucu / bozuk govde). Referanssiz
+// satirlar (`referenced: false`) YALNIZ gecerli ayarla birlikte kurulur: ayar kayitla birlikte saklanir ve her yuklemede verilir.
+// `v` kayit surumudur (LCX_STOCK_ROWS_VERSION): `v`'siz (1.10.4'ten kalma) ya da baska surumlu kayit TAZE SAYILMAZ (refresh agdan yeniler),
+// ama hydrate onu yine uygular (kimlik ve satis amacli okuma; ayari yoksa yalniz referansli satirlar gelir).
 //
 // YUKLU KAYIT: bu modul dinamik katmana en son hangi kayitla satir kurdugunu (`fetchedAt`) tutar. Depodaki kayit yalniz KATMANDA yuklu olandan
 // DAHA YENI ise uygulanir (servis isci uzun yasar, popup depoyu 60 sn'de bir tazeler; eski kayit daha yeni bellek satirlarini asla ezmez).
@@ -17,6 +21,11 @@ import { setLcxStockRows, lcxStockRows } from '../tokenizedStocks'
 import { fetchLcxStocks } from './client.js'
 
 export const LCX_STOCK_ROWS_KEY = 'lcx_stock_rows'
+// Depo kaydi surumu: refresh yalniz bu surumdeki kaydi taze sayar (surum yoksa / farkliysa bayat: ag yenilemesi).
+export const LCX_STOCK_ROWS_VERSION = 2
+// Tazeleme yas kurali (TEK sabit): Hisseler sekmesinin acilis ve 60 sn tazelemesi (stocksTab.js) ile arka planin bayat katalog yeniden
+// deneme yolu (background.js rwaQuoteResponse) depo bundan bayatsa LCX'ten yeniden ceker (Global Constraints: en cok 60 000 ms).
+export const LCX_STOCK_REFRESH_MAX_AGE_MS = 60_000
 
 // Varsayilan depo cagri aninda cozulur (testte chrome tanimsiz olabilir).
 const localStore = (storage) => storage ?? globalThis.chrome?.storage?.local
@@ -52,7 +61,7 @@ function markLoaded(fetchedAt) {
 function applyRecord(rec, at) {
     const current = loadedFetchedAt()
     if (current !== null && !(rec.fetchedAt > current)) return
-    setLcxStockRows(rec.rows, { usEquitiesOpen: rec.usEquitiesOpen, asOf: rec.asOf, now: at })
+    setLcxStockRows(rec.rows, { usEquitiesOpen: rec.usEquitiesOpen, asOf: rec.asOf, now: at, unref: rec.unref ?? null })
     markLoaded(rec.fetchedAt)
 }
 
@@ -76,7 +85,8 @@ async function refresh({ maxAgeMs, storage, fetchImpl, now }) {
 
     const rec = await readRecord(storage)
     // Taze depo: ag yok. Gelecekteki fetchedAt (saat geri alinmis) taze SAYILMAZ, yoksa saat duzelene dek yenilenmezdi.
-    if (rec && Number.isFinite(maxAgeMs) && at - rec.fetchedAt >= 0 && at - rec.fetchedAt <= maxAgeMs) {
+    // Surumu bu surum olmayan kayit (v'siz: 1.10.4'ten kalma) bayat: liste ayarini tasimaz, ag yenilemesi gerekir.
+    if (rec && rec.v === LCX_STOCK_ROWS_VERSION && Number.isFinite(maxAgeMs) && at - rec.fetchedAt >= 0 && at - rec.fetchedAt <= maxAgeMs) {
         applyRecord(rec, at)
         return { ok: true, count: lcxStockRows().length, fetched: false }
     }
@@ -89,13 +99,17 @@ async function refresh({ maxAgeMs, storage, fetchImpl, now }) {
         return { ok: false, count: lcxStockRows().length, fetched: false }
     }
 
-    const count = setLcxStockRows(fetched.rows, { usEquitiesOpen: fetched.usEquitiesOpen, asOf: fetched.asOf, now: at })
+    // Modul-duzeyi sahte istemciler `unref` dondurmeyebilir: yoksa null (eski sunucu ile ayni, referanssiz satir kurulmaz).
+    const unref = fetched.unref ?? null
+    const count = setLcxStockRows(fetched.rows, { usEquitiesOpen: fetched.usEquitiesOpen, asOf: fetched.asOf, now: at, unref })
     markLoaded(at)
     const st = localStore(storage)
     if (st) {
         try {
             await st.set({
-                [LCX_STOCK_ROWS_KEY]: { fetchedAt: at, asOf: fetched.asOf, usEquitiesOpen: fetched.usEquitiesOpen, rows: fetched.rows },
+                [LCX_STOCK_ROWS_KEY]: {
+                    v: LCX_STOCK_ROWS_VERSION, fetchedAt: at, asOf: fetched.asOf, usEquitiesOpen: fetched.usEquitiesOpen, rows: fetched.rows, unref,
+                },
             })
         } catch {
             // Depo yazilamadi (kota vb.): bellekteki satirlar gecerli, sonraki cagri yeniden ceker.

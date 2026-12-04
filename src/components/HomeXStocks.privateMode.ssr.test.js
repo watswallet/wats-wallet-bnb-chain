@@ -121,8 +121,9 @@ describe('Home.vue (SSR) -- Hisseler, gizli mod', () => {
         // Kontrol: sekme DUGMESI normal modda gercekten cizilir (gizli moddaki "yok" iddiasi bos gecmesin).
         expect(govdeOf(html)).toMatch(SEKME_DUGMESI)
         expect(govdeOf(html)).toContain('data-stock-chips')
-        // Kontrol: sayac normal modda gercekten eslesiyor (gizli moddaki 0 iddiasi bos gecmesin).
-        expect((govdeOf(html).match(/data-stock-chip(?![-\w])/g) ?? []).length).toBeGreaterThan(0)
+        // Kontrol: sayac normal modda gercekten eslesiyor (gizli moddaki 0 iddiasi bos gecmesin). Ag secimi artik acilir liste:
+        // kapaliyken DOM'da tek dugme (data-chain-select-trigger) vardir.
+        expect((govdeOf(html).match(/data-chain-select-trigger/g) ?? []).length).toBeGreaterThan(0)
         for (const stock of XSTOCKS) {
             const zincirler = new Set(stock.chains)
             if (BSTOCKS.some((b) => b.underlying === stock.underlying)) zincirler.add(56)
@@ -143,8 +144,8 @@ describe('Home.vue (SSR) -- Hisseler, gizli mod', () => {
 
         for (const stock of [...BSTOCKS, ...XSTOCKS]) expect(satirlar(html, stock.underlying), stock.underlying).toHaveLength(0)
         expect(govde).not.toContain('data-stock-chips')
-        // 'data-stock-chip=' aranamaz: Vue SSR bos nitelikleri '=' olmadan yazar. Bu yuzden tam nitelik adi sayilir.
-        expect(govde.match(/data-stock-chip(?![-\w])/g) ?? []).toHaveLength(0)
+        // 'data-chain-select' aranir: ag secimi bileseninin tum isaretleri (kap, dugme, liste, secenek) bu onekle baslar.
+        expect(govde.match(/data-chain-select/g) ?? []).toHaveLength(0)
         expect(govde).not.toContain('data-stock-group-header')
         expect(govde).not.toContain('data-stock-chain-logo')
         expect(govde).not.toMatch(/>\s*xStocks\s*<\/span>/)
@@ -276,7 +277,7 @@ describe('Home.vue (SSR) -- Hisseler, gizli mod', () => {
         expect(normal.state.stockGroups.map((g) => g.chainId)).toEqual([1, 56, 42161]) // depo bos: grup yok
         const normalDepolu = await renderHome({ privateActive: false, depo })
         expect(normalDepolu.state.stockGroups.map((g) => g.chainId)).toContain(8453)
-        expect(fetchler.filter((u) => u.endsWith('/lcx/stocks')).length).toBeGreaterThan(0)
+        expect(fetchler.filter((u) => u.endsWith('/lcx/stocks?v=2')).length).toBeGreaterThan(0)
         expect(readStockBalancesMock.mock.calls.map(([arg]) => arg.chainId)).toContain(8453)
 
         // GIZLI MOD: hicbiri.

@@ -6,12 +6,12 @@
 //  (2) hisse olmayan adres icin uygunluk sorulursa (casus) kapi alakasiz bir ihracciyi yoklar;
 //  (3) "ELDE O IHRACCININ satiri var mi" sorusu tum ihracci toplamina kayarsa dondurma notu yanlis ihracciya yazilir (TK7);
 //  (4) Takas hedef kapsami elle listelenirse katalog buyudugunde sessizce eskir (bridgeStockChainIds kalibi).
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { yorumsuz } from '../../test-utils/kaynakTarama'
 import { companyRows } from '../stocks/stockCompanies'
-import { stocksByChain } from '../tokenizedStocks'
+import { stocksByChain, setLcxStockRows, lcxStockRows, _resetLcxStockRows } from '../tokenizedStocks'
 import { RETIRED_BSTOCKS } from '../../data/bStocksRetired'
 import {
     offerableRows, canOfferBuy, unavailableOutput, holdsIssuer, buyRowFor, generalSwapStockChainIds,
@@ -175,6 +175,87 @@ describe('offerable: buyRowFor', () => {
         const a = { issuer: 'bstocks', chainId: 56, address: '0xa', underlying: undefined }
         const b = { issuer: 'xstocks', chainId: 56, address: '0xb', underlying: undefined }
         expect(buyRowFor([a, b], a, uygun('xstocks'))).toBeNull()
+    })
+})
+
+// ---- sell_only satirlari (Gorev 13): referanssiz LCX satiri; sunucu modu `sell_only` ya da bozuk dayanak yuzunden yalniz satilir ----
+// KOK NEDEN: ihracci uygun diye `sell_only` satir Al'da sunulursa kullanici alamayacagi tokeni alim satiri olarak gorur; ekran Al'da
+// kilitlenir ya da teklif istenip sunucu 422 doner. Satir yalniz ELDE TUTULUYORSA gorunur ve alim satiri olarak HICBIR yerde secilmez.
+// Satirlar gercek yoldan (setLcxStockRows) kurulur: `mode` ve `referenced` alanlarini kurucu yazar, elle uydurulmaz.
+const UNREF_CFG = { mode: 'on', capUsd: 1000, sellCapUsd: 0, maxSlippageBps: 200 }
+const NOW_MS = 1_795_362_000_000
+const unrefRaw = (over) => ({
+    chainId: 8453, address: `0x${'c3'.repeat(20)}`, symbol: 'HIMSC', name: 'Hims & Hers Health (Coinbase Tokenized Stocks)', decimals: 8,
+    issuer: 'coinbase', underlying: 'HIMS', category: 'stocks', priceUsd: null, priceSource: null, priceUpdatedAt: null,
+    marketHours: 'us_equities', depthUsd: 31250.5, referenced: false, mode: 'sell_only', marketUsd: 15.34, marketUpdatedAt: 1_795_361_940, ...over,
+})
+
+describe('offerable: sell_only satirlari (Gorev 13)', () => {
+    let SELL_ONLY
+    let FULL
+    let SELL_ONLY_2
+    beforeEach(() => {
+        setLcxStockRows([
+            unrefRaw({}),
+            unrefRaw({ issuer: 'ondo', symbol: 'HIMSON', address: `0x${'c4'.repeat(20)}`, mode: 'full' }),
+            unrefRaw({ issuer: 'robinhood', symbol: 'HIMSR', address: `0x${'c5'.repeat(20)}` }),
+        ], { usEquitiesOpen: true, unref: UNREF_CFG, now: NOW_MS })
+        ;[SELL_ONLY, FULL, SELL_ONLY_2] = lcxStockRows()
+    })
+    afterEach(() => _resetLcxStockRows())
+
+    it('pozitif bekci: uc referanssiz satir kuruldu; ayni zincir + ayni dayanak, farkli ihracci; ikisi sell_only, biri full', () => {
+        expect([SELL_ONLY, FULL, SELL_ONLY_2].every(Boolean)).toBe(true)
+        expect([SELL_ONLY.mode, FULL.mode, SELL_ONLY_2.mode]).toEqual(['sell_only', 'full', 'sell_only'])
+        expect([SELL_ONLY, FULL, SELL_ONLY_2].every((r) => r.referenced === false && r.chainId === 8453 && r.underlying === 'HIMS')).toBe(true)
+        expect(new Set([SELL_ONLY.issuer, FULL.issuer, SELL_ONLY_2.issuer]).size).toBe(3)
+    })
+
+    it('offerableRows: TUTULMAYAN sell_only satir ihracci uygun olsa da gizli; full satir kalir (sira korunur)', () => {
+        const rows = [SELL_ONLY, FULL, SELL_ONLY_2]
+        expect(offerableRows(rows, { isAvailable: uygun('coinbase', 'ondo', 'robinhood'), isHeld: tutulan() })).toEqual([FULL])
+    })
+
+    it('offerableRows: TUTULAN sell_only satir kalir (ihracci uygun olsun olmasin); tutulmayan kardesi yine gizli', () => {
+        const rows = [SELL_ONLY, FULL, SELL_ONLY_2]
+        expect(offerableRows(rows, { isAvailable: uygun('coinbase', 'ondo', 'robinhood'), isHeld: tutulan(SELL_ONLY) })).toEqual([SELL_ONLY, FULL])
+        // ihracci uygun degil AMA tutuluyor: K35 gibi korunur
+        expect(offerableRows(rows, { isAvailable: uygun('ondo'), isHeld: tutulan(SELL_ONLY_2) })).toEqual([FULL, SELL_ONLY_2])
+    })
+
+    it('offerableRows: yalniz sell_only satirlar ve hicbiri tutulmuyor -> bos liste', () => {
+        expect(offerableRows([SELL_ONLY, SELL_ONLY_2], { isAvailable: uygun('coinbase', 'robinhood'), isHeld: tutulan() })).toEqual([])
+    })
+
+    it('canOfferBuy: yalniz sell_only satir uygun ihraccili olsa da false; yanina uygun full kardes gelince true', () => {
+        expect(canOfferBuy([SELL_ONLY], uygun('coinbase'))).toBe(false)
+        expect(canOfferBuy([SELL_ONLY, SELL_ONLY_2], uygun('coinbase', 'robinhood'))).toBe(false)
+        expect(canOfferBuy([SELL_ONLY, FULL], uygun('coinbase', 'ondo'))).toBe(true)
+        // full satirin ihraccisi uygun degilse sell_only'nin uygunlugu Al'i acmaz
+        expect(canOfferBuy([SELL_ONLY, FULL], uygun('coinbase'))).toBe(false)
+    })
+
+    it('buyRowFor: sell_only mevcut satir (ihraccisi uygun olsa da) farkli ihraccili full kardese cevrilir', () => {
+        expect(buyRowFor([SELL_ONLY, FULL], SELL_ONLY, uygun('coinbase', 'ondo'))).toBe(FULL)
+        expect(buyRowFor([FULL, SELL_ONLY], SELL_ONLY, uygun('ondo'))).toBe(FULL)
+    })
+
+    it('buyRowFor: sell_only KARDES asla secilmez (kardesin ihraccisi uygun olsa da); uygun full kardes yoksa null', () => {
+        expect(buyRowFor([SELL_ONLY, SELL_ONLY_2], SELL_ONLY, uygun('coinbase', 'robinhood'))).toBeNull()
+        expect(buyRowFor([SELL_ONLY, SELL_ONLY_2, FULL], SELL_ONLY, uygun('robinhood'))).toBeNull()
+        // full kardes var ama ihraccisi uygun degil
+        expect(buyRowFor([SELL_ONLY, FULL], SELL_ONLY, uygun('coinbase'))).toBeNull()
+        // uygun olmayan full mevcut satir + yalniz sell_only kardes (uygun) -> null
+        expect(buyRowFor([FULL, SELL_ONLY], FULL, uygun('coinbase'))).toBeNull()
+    })
+
+    it('buyRowFor: dayanagi olmayan (underlying null) sell_only mevcut satir -> null; kardes eslesmez', () => {
+        const dayanaksiz = { ...SELL_ONLY, underlying: null }
+        expect(buyRowFor([dayanaksiz, FULL], dayanaksiz, uygun('coinbase', 'ondo'))).toBeNull()
+    })
+
+    it('buyRowFor: uygun ihraccili full mevcut satir hala kendisi (sell_only kurali full satiri etkilemez)', () => {
+        expect(buyRowFor([SELL_ONLY, FULL], FULL, uygun('ondo'))).toBe(FULL)
     })
 })
 

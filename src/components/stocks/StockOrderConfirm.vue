@@ -142,6 +142,8 @@
                             </template>
                         </div>
                     </template>
+                    <p v-for="key in unrefWarns" :key="key" data-confirm-unref-warn class="text-xs text-amber-600 dark:text-amber-400">{{ t(key) }}</p>
+                    <p v-if="props.unref" data-confirm-unref class="text-xs text-slate-500 dark:text-zinc-400">{{ t('stockUnref.badge') }}</p>
                     <div v-if="approvalMode === 'permit'" data-confirm-approval class="rounded-2xl bg-slate-50 dark:bg-white/5 px-3 py-2 flex flex-col gap-1 text-xs">
                         <span class="font-semibold">{{ t('stockTrade.confirm.approvalType') }}: {{ t('stockTrade.approval.permit') }}</span>
                         <span class="text-slate-500 dark:text-zinc-400">{{ t('stockTrade.approval.unlimited') }}</span>
@@ -174,6 +176,7 @@ import { formatMoney } from '../../utils/money'
 import { ORDER_STEP_KEYS, averageUnitPrice, cowExplorerOrderUrl, formatAtomsLocale, formatElapsed, stepIndexOf, stockValueUsd } from '../../utils/stocks/orderSummary'
 import { cowEngine } from '../../utils/stocks/engines/cowEngine'
 import { isEngineCode } from '../../utils/stocks/engines/errors'
+import { unrefWarnKeys } from '../../utils/stocks/unrefView'
 import { pageStore } from '../../store/pageStore'
 
 const props = defineProps({
@@ -191,9 +194,15 @@ const props = defineProps({
     // transfer + komisyon kalemleri toplami TUTMAZ; katman yalniz toplami gosterir, toplam yoksa imza kapali.
     atsOpCount: { type: Number, default: 1 },
     atsTotal: { type: Number, default: null },
+    // Referanssiz hisse (ozellik A): teklifin gosterim blogu (varsa gri satir ve onay sarti) ve kapidaki onay durumu. Onay motora literal `true` gider.
+    unref: { type: Object, default: null },
+    unrefAck: { type: Boolean, default: false },
 })
 // expired: { code } -> code null ise teklif suresi doldu (stockTrade.quote.updated bandi), degilse hata kodu bandi.
 const emit = defineEmits(['close', 'expired', 'placed', 'new'])
+// Referanssiz teklifin uyarilari (satimda band / maliyet / piyasa yok): trade kartindaki satirlarla AYNI anahtarlar, gri satirin ustunde amber.
+// Onay anahtari taraf bazlidir ve yenilemede kalir; imzadan once fiyatin piyasadan uzak oldugu bu son ekranda da gorunur.
+const unrefWarns = computed(() => unrefWarnKeys(props.unref?.warnings))
 
 const { t } = useI18n()
 // Secili para birimi: ucret satirlari ve ag ucreti satiri bununla yazilir. Adi 'moneyDisplay': sign() icindeki
@@ -268,6 +277,7 @@ const atsLines = computed(() => {
 const canSign = computed(
     () =>
         rows.value !== null &&
+        (!props.unref || props.unrefAck === true) &&
         typeof props.quote.quoteId === 'string' &&
         props.quote.quoteId !== '' &&
         approvalMode.value !== 'onchain' &&
@@ -411,6 +421,7 @@ async function sign() {
             atsQuoted: props.atsQuoted ?? undefined,
             atsBlocked: props.atsBlocked,
             ...(isTx.value ? identityOf(request) : {}),
+            ...(props.unref ? { unrefAck: props.unrefAck === true } : {}),
         })
     } catch {
         res = null // hata metni arayuze sizmaz

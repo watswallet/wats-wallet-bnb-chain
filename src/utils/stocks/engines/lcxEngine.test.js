@@ -5,9 +5,12 @@ import { readFileSync } from 'node:fs'
 import { BSTOCKS } from '../../../data/bStocks'
 import { _resetLcxStockRows, setLcxStockRows } from '../../tokenizedStocks'
 import { LCX_PAY_TOKENS } from '../../lcx/payTokens'
+import { buildUnrefDisplay, checkUnrefExec, parseUnrefDisplay, parseUnrefGuard } from '../../lcx/unrefGuard'
 import { gateLockedReply } from '../../stockGate/errors'
 import { ENGINE_ERROR } from './errors'
-import { LCX_PLACE_FIELDS, LCX_PLACE_OPTIONAL_FIELDS, LCX_QUOTE_TTL_MS, createLcxEngine, lcxEngine, lcxReplyCode } from './lcxEngine'
+import {
+  LCX_PLACE_FIELDS, LCX_PLACE_OPTIONAL_FIELDS, LCX_PLACE_UNREF_FIELDS, LCX_QUOTE_TTL_MS, createLcxEngine, lcxEngine, lcxReplyCode,
+} from './lcxEngine'
 import { pancakeEngine } from './pancakeEngine'
 
 const NOW = 1_800_000_000_000
@@ -53,6 +56,11 @@ const sellData = () => quoteData({
   expectedOutput: '1.99', minimumReceived: '1.98',
   lcxQuote: lcxQuote({ tokenIn: TSLAC, tokenOut: BASE_USDC, amountIn: '513279', amountOut: '1990000', minOut: '1980000' }),
 })
+
+// Referanssiz teklifte arka planin (background.js rwaQuoteResponse) pencereye verdigi `data.unref` GOSTERIMI: guard'dan turetilmis alti alan
+// (buildUnrefDisplay). Guard'in kendisi (v, usd, maxSlippageBps) pencereye GELMEZ; motor yalniz bu sekli kabul eder.
+const BUY_UNREF = { side: 'buy', capUsd: 1000, market: { usd: 388.5, updatedAt: 1_799_999_900 }, devBps: 12, costBps: 15, warnings: [] }
+const SELL_UNREF = { side: 'sell', capUsd: 0, market: null, devBps: null, costBps: null, warnings: ['no_market'] }
 
 let send
 let storage
@@ -142,8 +150,46 @@ describe('arayuz', () => {
     expect(lcxEngine.errorKey('NO_ROUTE')).toBe('stockTrade.error.NO_ROUTE')
     expect(lcxEngine.errorKey('garip')).toBe('stockTrade.error.UNKNOWN')
   })
+  it('payTokens(chainId, row): referanssiz satirda (referenced === false) native cikar, USDC ve USDT kalir', () => {
+    const t = lcxEngine.payTokens(8453, { referenced: false })
+    expect(t).toEqual([
+      { symbol: 'USDC', address: BASE_USDC, decimals: 6 },
+      { symbol: 'USDT', address: BASE_USDT, decimals: 6 },
+    ])
+    expect(t.some((x) => x.native === true)).toBe(false)
+    // her agda: native yok, sira USDC, USDT
+    for (const chainId of Object.keys(LCX_PAY_TOKENS).map(Number)) {
+      const u = lcxEngine.payTokens(chainId, { referenced: false })
+      expect(u.map((x) => x.address)).toEqual(LCX_PAY_TOKENS[chainId].filter((x) => !x.native).map((x) => x.address))
+      expect(u).toHaveLength(2)
+    }
+  })
   it.each([
-    'REF_PRICE_OFF', 'NO_REFERENCE_PRICE', 'INSUFFICIENT_LIQUIDITY', 'RWA_EXCLUDED', 'ISSUER_MISMATCH', 'LCX_UNAVAILABLE', 'LCX_TX_REJECTED',
+    ['ikinci arguman yok', []],
+    ['bos satir', [{}]],
+    ['null', [null]],
+    ['undefined', [undefined]],
+    ['referenced true', [{ referenced: true }]],
+    ['referenced yok (v1 kaydi)', [{ symbol: 'TSLAC' }]],
+    ['referenced "false" dizesi (kesin boolean degil)', [{ referenced: 'false' }]],
+    ['referenced 0', [{ referenced: 0 }]],
+  ])('payTokens: %s -> uc token (native dahil; bugunku davranis)', (_n, args) => {
+    const t = lcxEngine.payTokens(8453, ...args)
+    expect(t).toHaveLength(3)
+    expect(t[2]).toMatchObject({ address: '0x0', native: true })
+  })
+  it('payTokens: bilinmeyen zincir + referanssiz satir bos dizi; referanssiz sonuc da tabloyu degistirmez', () => {
+    expect(lcxEngine.payTokens(5000, { referenced: false })).toEqual([])
+    const t = lcxEngine.payTokens(8453, { referenced: false })
+    t[0].decimals = 99
+    t.pop()
+    expect(LCX_PAY_TOKENS[8453]).toHaveLength(3)
+    expect(LCX_PAY_TOKENS[8453][0].decimals).toBe(6)
+    expect(lcxEngine.payTokens(8453, { referenced: false })[0].decimals).toBe(6)
+  })
+  it.each([
+    'REF_PRICE_OFF', 'REF_PRICE_OFF_CLOSED', 'NO_REFERENCE_PRICE', 'INSUFFICIENT_LIQUIDITY', 'RWA_EXCLUDED', 'ISSUER_MISMATCH', 'LCX_UNAVAILABLE',
+    'LCX_TX_REJECTED', 'SLIPPAGE_LIMIT', 'UNREF_CAP', 'UNREF_PRICE_OFF', 'UNREF_COST', 'UNREF_BUY_PAUSED', 'UNREF_ACK',
   ])('errorKey: yeni kod %s kendi anahtarina gider', (code) => {
     expect(lcxEngine.errorKey(code)).toBe(`stockTrade.error.${code}`)
   })
@@ -479,6 +525,8 @@ const MAPPING = [
   ['use_rwa', lcxRefused('use_rwa'), 'RWA_EXCLUDED'],
   ['issuer_mismatch', lcxRefused('issuer_mismatch'), 'ISSUER_MISMATCH'],
   ['LCX_UNAVAILABLE', coded('LCX_UNAVAILABLE'), 'LCX_UNAVAILABLE'],
+  // Hisse kayma siniri ipucu: LCX en fazla %20 kabul eder; kullanicinin kayma ayari yuksek (arka plan LCX'e hic istek atmadi).
+  ['LCX_SLIPPAGE_LIMIT', coded('LCX_SLIPPAGE_LIMIT'), 'SLIPPAGE_LIMIT'],
   ['LCX_REQUOTE', coded('LCX_REQUOTE'), 'QUOTE_EXPIRED'],
   ['LCX_QUOTE_MISMATCH (alan yok)', coded('LCX_QUOTE_MISMATCH'), 'QUOTE_EXPIRED'],
   ...['lcxQuote', 'kind', 'chainId', 'stock', 'side', 'payToken', 'amount', 'slippage'].map((field) => [
@@ -491,6 +539,17 @@ const MAPPING = [
   ['INSUFFICIENT_BALANCE', coded('INSUFFICIENT_BALANCE'), 'INSUFFICIENT_BALANCE'],
   ['ONCHAIN_FAILED', coded('ONCHAIN_FAILED'), 'SWAP_REVERTED'],
   ['no_route (tabloda yok, NO_ROUTE metni dogru)', lcxRefused('no_route'), 'NO_ROUTE'],
+  // Referanssiz hisse (ozellik A, Gorev 16): sunucunun dort unref_* reddi, LCX'in uc yeni reddi ve iki yeni arka plan kodu.
+  ['unref_cap', lcxRefused('unref_cap'), 'UNREF_CAP'],
+  ['unref_price_off', lcxRefused('unref_price_off'), 'UNREF_PRICE_OFF'],
+  ['unref_cost', lcxRefused('unref_cost'), 'UNREF_COST'],
+  ['unref_buy_paused', lcxRefused('unref_buy_paused'), 'UNREF_BUY_PAUSED'],
+  ['impact_too_high (LCX)', lcxRefused('impact_too_high'), 'UNREF_COST'],
+  ['pricing_unreliable (LCX)', lcxRefused('pricing_unreliable'), 'UNREF_PRICE_OFF'],
+  ['transfer_tax (LCX)', lcxRefused('transfer_tax'), 'RWA_EXCLUDED'],
+  ['transfer_blocked (LCX)', lcxRefused('transfer_blocked'), 'RWA_EXCLUDED'],
+  ['LCX_UNREF_CAP (arka plan, yurutme tavani)', coded('LCX_UNREF_CAP'), 'UNREF_CAP'],
+  ['LCX_UNREF_ACK (arka plan, onay yok)', coded('LCX_UNREF_ACK'), 'UNREF_ACK'],
 ]
 
 describe('hata esleme tablosu: quote', () => {
@@ -528,6 +587,138 @@ describe('hata esleme tablosu: quote', () => {
     installChrome({ replies: { SWAP_QUOTE: lcxRefused('use_rwa') } })
     await lcxEngine.quote(buyReq())
     expect(send).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('unref_cap: errorInfo.max (fillsUpTo, insufficient_liquidity ile AYNI okuma)', () => {
+  const cap = (fillsUpTo, over = {}) => lcxRefused('unref_cap', { maxUsd: 1000, fillsUpTo, ...over })
+  async function quoteMax(req, reply) {
+    installChrome({ replies: { SWAP_QUOTE: reply } })
+    return lcxEngine.quote(req)
+  }
+  it('Al: girdi odeme tokeni: { maxUsd: 1000, fillsUpTo: "1000000000" } -> "1000 USDC"', async () => {
+    const res = await quoteMax(buyReq(), cap('1000000000'))
+    expect(res).toEqual({ success: false, code: ENGINE_ERROR.UNREF_CAP, errorInfo: { max: '1000 USDC' } })
+  })
+  it('Sat: girdi hisse (8 ondalik): "25000000" -> "0.25 TSLAC"', async () => {
+    const res = await quoteMax(sellReq(), cap('25000000'))
+    expect(res).toEqual({ success: false, code: ENGINE_ERROR.UNREF_CAP, errorInfo: { max: '0.25 TSLAC' } })
+  })
+  it('4 ondaliga KIRPILIR (yuvarlanmaz): ustsinirdan buyuk sayi yazilmaz', async () => {
+    expect((await quoteMax(buyReq(), cap('1999999'))).errorInfo).toEqual({ max: '1.9999 USDC' })
+  })
+  it.each([
+    ['fillsUpTo yok', { maxUsd: 1000 }],
+    ['detay yok', undefined],
+    ['yazi', { fillsUpTo: 'cok' }],
+    ['HTML', { fillsUpTo: '<img src=x onerror=alert(1)>' }],
+    ['negatif', { fillsUpTo: '-5' }],
+    ['sifir', { fillsUpTo: '0' }],
+    ['ondalikli', { fillsUpTo: '1.5' }],
+    ['null', { fillsUpTo: null }],
+    ['nesne', { fillsUpTo: { x: 1 } }],
+    ['cok uzun', { fillsUpTo: '9'.repeat(79) }],
+    ['kirpinca sifir', { fillsUpTo: '90' }],
+  ])('gecersiz fillsUpTo (%s): errorInfo anahtari yok, kod yine UNREF_CAP', async (_n, details) => {
+    const res = await quoteMax(buyReq(), { error: 'x', code: 'LCX_REFUSED', lcxCode: 'unref_cap', lcxDetails: details })
+    expect(res).toEqual({ success: false, code: ENGINE_ERROR.UNREF_CAP })
+    expect(res).not.toHaveProperty('errorInfo')
+  })
+  it('maxUsd okunmaz: yalniz fillsUpTo errorInfo uretir', async () => {
+    const res = await quoteMax(buyReq(), lcxRefused('unref_cap', { maxUsd: 1000 }))
+    expect(res).toEqual({ success: false, code: ENGINE_ERROR.UNREF_CAP })
+  })
+  it.each(['unref_price_off', 'unref_cost', 'unref_buy_paused', 'impact_too_high', 'pricing_unreliable'])('%s: fillsUpTo okunmaz, errorInfo yok', async (lcxCode) => {
+    const res = await quoteMax(buyReq(), lcxRefused(lcxCode, { fillsUpTo: '1000000000' }))
+    expect(res).not.toHaveProperty('errorInfo')
+  })
+  it('LCX_UNREF_CAP (arka plan kodu, teklif aninda tavan) detay tasimaz: kod UNREF_CAP, errorInfo yok', async () => {
+    const res = await quoteMax(buyReq(), coded('LCX_UNREF_CAP'))
+    expect(res).toEqual({ success: false, code: ENGINE_ERROR.UNREF_CAP })
+  })
+})
+
+describe('referanssiz teklif: data.unref gosterimi (quote)', () => {
+  const unrefQuote = (unref, req = buyReq(), data = quoteData({ unref })) => {
+    installChrome({ slippage: 1, replies: { SWAP_QUOTE: { success: true, data } } })
+    return lcxEngine.quote(req)
+  }
+  it('display.unref: arka plan gosteriminin sanitize KOPYASI, ayni referans degil; request.unref yok', async () => {
+    const unref = { ...BUY_UNREF, market: { ...BUY_UNREF.market }, warnings: [] }
+    const res = await unrefQuote(unref)
+    expect(res.success).toBe(true)
+    expect(res.display.unref).toEqual(BUY_UNREF)
+    expect(res.display.unref).not.toBe(unref)
+    expect(res.display.unref.market).not.toBe(unref.market)
+    expect(res.display.unref.warnings).not.toBe(unref.warnings)
+    // kopya bagimsiz: gonderen nesneyi sonradan degistirmek gosterimi degistirmez
+    unref.capUsd = 1
+    unref.market.usd = 1
+    expect(res.display.unref).toEqual(BUY_UNREF)
+    expect(res.request).not.toHaveProperty('unref')
+    expect(res).not.toHaveProperty('unref')
+    expect(res.display.routerLabel).toBe('LCX')
+  })
+  it('bilinmeyen alanlar gosterime sizmaz (yalniz alti alan)', async () => {
+    const res = await unrefQuote({ ...BUY_UNREF, v: 1, usd: 2, maxSlippageBps: 200, gizli: 'SIR' })
+    expect(res.success).toBe(true)
+    expect(Object.keys(res.display.unref).sort()).toEqual(['capUsd', 'costBps', 'devBps', 'market', 'side', 'warnings'])
+    expect(JSON.stringify(res)).not.toContain('SIR')
+  })
+  it('satista gosterim: market null, uyarilar korunur', async () => {
+    const res = await unrefQuote(SELL_UNREF, sellReq(), quoteData({ ...sellData(), unref: SELL_UNREF }))
+    expect(res.success).toBe(true)
+    expect(res.display.unref).toEqual(SELL_UNREF)
+  })
+  it('SOZLESME: arka planin gercek uretici ciktisi (unrefGuard.buildUnrefDisplay) motorca kabul edilir', async () => {
+    const guard = parseUnrefGuard(
+      { v: 1, side: 'buy', usd: 2, capUsd: 1000, maxSlippageBps: 200, market: { usd: 388.5, updatedAt: 1_799_999_900 }, devBps: 12, costBps: 15, warnings: [] },
+      { side: 'buy' },
+    )
+    const display = buildUnrefDisplay(guard)
+    const res = await unrefQuote(display)
+    expect(res.success).toBe(true)
+    expect(res.display.unref).toEqual(display)
+    expect(res.display.unref).not.toBe(display)
+    // Dogrulama kurali unrefGuard.js'tedir: motor yanitin `data.unref` alanini ayni fonksiyonla, istegin yonuyle okur.
+    expect(res.display.unref).toEqual(parseUnrefDisplay(currentReplies.SWAP_QUOTE.data.unref, { side: 'buy' }))
+  })
+  it('data.unref icindeki v anahtari (v: 2 bile) yok sayilir: kabul edilir, gosterime girmez', async () => {
+    const res = await unrefQuote({ ...BUY_UNREF, v: 2 })
+    expect(res.success).toBe(true)
+    expect(res.display.unref).toEqual(BUY_UNREF)
+    expect(res.display.unref).not.toHaveProperty('v')
+    expect(Object.keys(res.display.unref)).toEqual(['side', 'capUsd', 'market', 'devBps', 'costBps', 'warnings'])
+  })
+  it('data.unref yoksa display da unref anahtari yok (referansli teklif)', async () => {
+    const res = await unrefQuote(undefined)
+    expect(res.success).toBe(true)
+    expect(res.display).not.toHaveProperty('unref')
+    expect(res.request).not.toHaveProperty('unref')
+  })
+  it.each([
+    ['dize', 'x'],
+    ['null', null],
+    ['dizi', []],
+    ['bos nesne', {}],
+    ['yon uyusmaz (alim isteginde satis gosterimi)', SELL_UNREF],
+    ['capUsd negatif', { ...BUY_UNREF, capUsd: -1 }],
+    ['capUsd ondalikli', { ...BUY_UNREF, capUsd: 1.5 }],
+    ['capUsd dize', { ...BUY_UNREF, capUsd: '1000' }],
+    ['alimda market yok', { ...BUY_UNREF, market: null }],
+    ['alimda uyari var', { ...BUY_UNREF, warnings: ['band'] }],
+    ['bilinmeyen uyari', { ...BUY_UNREF, warnings: ['x'] }],
+    ['market.usd sifir', { ...BUY_UNREF, market: { usd: 0, updatedAt: null } }],
+    ['market bos nesne', { ...BUY_UNREF, market: {} }],
+    ['devBps NaN', { ...BUY_UNREF, devBps: NaN }],
+  ])('bozuk data.unref (%s) -> BAD_QUOTE_RESPONSE; kayit olusmaz', async (_n, bad) => {
+    const res = await unrefQuote(bad)
+    expect(res).toMatchObject({ success: false, code: ENGINE_ERROR.BAD_QUOTE_RESPONSE })
+    expect(res).not.toHaveProperty('display')
+  })
+  it('bozuk satis gosterimi (alim gosterimi satis isteginde) BAD_QUOTE_RESPONSE', async () => {
+    const res = await unrefQuote(BUY_UNREF, sellReq(), quoteData({ ...sellData(), unref: BUY_UNREF }))
+    expect(res).toMatchObject({ success: false, code: ENGINE_ERROR.BAD_QUOTE_RESPONSE })
   })
 })
 
@@ -809,6 +1000,162 @@ describe('place', () => {
     expect(sentOf('SWAP')[0].message.atsQuoted).toEqual({ transferFee: 0.4, commissionFee: 0 })
   })
 
+  // Referanssiz teklif (ozellik A, Gorev 16): kullanicinin onayi YEREL olarak da istenir (arka plan LCX_UNREF_ACK ikinci kilittir).
+  // Isaret teklifin KAYIT girdisindedir (ekrandaki display.unref'e bagli degil); onay degeri 'chain:hisse(kucuk harf):yon'.
+  describe('referanssiz teklif: unrefAck', () => {
+    const BUY_ACK = '8453:0xb2000000000000000000001e800a7f5189430cd0:buy'
+    const SELL_ACK = '8453:0xb2000000000000000000001e800a7f5189430cd0:sell'
+    const unrefBuy = () => quoted(lcxEngine, buyReq(), quoteData({ unref: BUY_UNREF }))
+    const unrefSell = () => quoted(lcxEngine, sellReq(), quoteData({ ...sellData(), unref: SELL_UNREF }))
+
+    it('LCX_PLACE_UNREF_FIELDS tam { unrefAck }, donmus; LCX_PLACE_FIELDS ve LCX_PLACE_OPTIONAL_FIELDS BAYT AYNI', () => {
+      expect([...LCX_PLACE_UNREF_FIELDS]).toEqual(['unrefAck'])
+      expect(Object.isFrozen(LCX_PLACE_UNREF_FIELDS)).toBe(true)
+      expect([...LCX_PLACE_FIELDS]).toEqual([
+        'index', 'chainId', 'inTokenAddress', 'outTokenAddress', 'amount', 'slippage', 'side', 'atsSwap', 'atsQuoted', 'lcxKind', 'lcxQuote',
+      ])
+      expect([...LCX_PLACE_OPTIONAL_FIELDS]).toEqual(['inTokenData', 'outTokenData'])
+    })
+    it.each([
+      ['yok', undefined],
+      ['false', false],
+      ["'true' (dize)", 'true'],
+      ['1', 1],
+      ['null', null],
+      ['onay dizesi', BUY_ACK],
+    ])('unrefAck %s -> UNREF_ACK, SWAP gitmez ve teklif YANMAZ', async (_n, unrefAck) => {
+      const q = await unrefBuy()
+      expect(await lcxEngine.place(placeArgs(q, { unrefAck }))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_ACK })
+      expect(sentOf('SWAP')).toHaveLength(0)
+      // teklif yanmadi: onayla ayni teklif gider
+      const r = await lcxEngine.place(placeArgs(q, { unrefAck: true }))
+      expect(r).toMatchObject({ ok: true, id: q.quoteId })
+      expect(sentOf('SWAP')).toHaveLength(1)
+    })
+    it('UNREF_ACK, ATS_BLOCKED den ONCE: onay yoksa ATS durumu ne olursa olsun UNREF_ACK; onayla ATS_BLOCKED gelir', async () => {
+      const q = await unrefBuy()
+      for (const over of [{ atsQuoted: undefined }, { atsBlocked: true }, { atsQuoted: { transferFee: 0, commissionFee: 0 } }]) {
+        expect(await lcxEngine.place(placeArgs(q, over))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_ACK })
+      }
+      expect(await lcxEngine.place(placeArgs(q, { atsQuoted: undefined, unrefAck: true }))).toEqual({ ok: false, code: ENGINE_ERROR.ATS_BLOCKED })
+      expect(await lcxEngine.place(placeArgs(q, { atsBlocked: true, unrefAck: true }))).toEqual({ ok: false, code: ENGINE_ERROR.ATS_BLOCKED })
+      expect(sentOf('SWAP')).toHaveLength(0)
+    })
+    it('alim: unrefAck true -> mesaj alanlari [...LCX_PLACE_FIELDS, ...LCX_PLACE_UNREF_FIELDS]; unrefAck chain:hisse(kucuk harf):buy', async () => {
+      const q = await unrefBuy()
+      const r = await lcxEngine.place(placeArgs(q, { unrefAck: true }))
+      expect(r).toMatchObject({ ok: true, kind: 'tx', id: q.quoteId })
+      const m = sentOf('SWAP')[0].message
+      expect(Object.keys(m).sort()).toEqual([...LCX_PLACE_FIELDS, ...LCX_PLACE_UNREF_FIELDS].sort())
+      expect(m.unrefAck).toBe(BUY_ACK)
+      expect(m.unrefAck).toBe(m.unrefAck.toLowerCase())
+      expect(m.lcxQuote).toEqual(lcxQuote())
+      expect(JSON.stringify(sentOf('SWAP')[0])).not.toMatch(/"unref"|display|capUsd|devBps/)
+    })
+    it('satim: unrefAck chain:hisse(kucuk harf):sell', async () => {
+      const q = await unrefSell()
+      expect(await lcxEngine.place(placeArgs(q))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_ACK })
+      expect((await lcxEngine.place(placeArgs(q, { unrefAck: true }))).ok).toBe(true)
+      const m = sentOf('SWAP')[0].message
+      expect(Object.keys(m).sort()).toEqual([...LCX_PLACE_FIELDS, ...LCX_PLACE_UNREF_FIELDS].sort())
+      expect(m.unrefAck).toBe(SELL_ACK)
+      expect(m).toMatchObject({ side: 'sell', inTokenAddress: TSLAC, outTokenAddress: BASE_USDC })
+    })
+    it('BSC hissesi: onay o agin zincir kimligi ve hisse adresiyle kurulur', async () => {
+      const req = lcxEngine.buildQuoteMessage({ side: 'buy', chainId: 56, stockAddress: AAPLO, payToken: { address: BSC_USDT }, amount: '5' })
+      const bscQuote = quoteData({
+        unref: BUY_UNREF,
+        lcxQuote: lcxQuote({ chainId: 56, tokenIn: BSC_USDT, tokenOut: AAPLO, amountIn: '5000000000000000000' }),
+      })
+      const q = await quoted(lcxEngine, req, bscQuote)
+      expect((await lcxEngine.place(placeArgs(q, { unrefAck: true }))).ok).toBe(true)
+      expect(sentOf('SWAP')[0].message.unrefAck).toBe(`56:${AAPLO.toLowerCase()}:buy`)
+    })
+    // Motor ile arka plan ayni onay dizesini ayri yerlerde kurar (motor: unrefAckValue ile place'te; arka plan: checkUnrefExec yurutmede).
+    // Bu test ikisini baglar: motorun SWAP mesajina koydugu dize, arka planin KENDI kuralina verilince gecmeli.
+    it('onay-degeri-sozlesmesi: motorun place ile koydugu unrefAck, arka planin checkUnrefExec kuralindan gecer; baska yon ya da hisse icin gecmez', async () => {
+      const q = await unrefBuy()
+      expect((await lcxEngine.place(placeArgs(q, { unrefAck: true }))).ok).toBe(true)
+      const message = sentOf('SWAP')[0].message
+      expect(message.unrefAck).toBe(BUY_ACK)
+
+      const { quoteId, amountIn, amountOut, minOut, slippageBps } = message.lcxQuote
+      const usdc = LCX_PAY_TOKENS[8453][0]
+      expect(usdc.symbol).toBe('USDC')
+      const record = { capUsd: 1000, side: 'buy', quoteId, amountIn, amountOut, minOut, slippageBps }
+      const req = { side: 'buy', amountIn, stockAddress: TSLAC, pay: usdc }
+      const exec = (over = {}) => checkUnrefExec({
+        record, chainId: 8453, lcxQuote: message.lcxQuote, req, unrefAck: message.unrefAck, signing: true, ...over,
+      })
+
+      expect(exec()).toBeNull()
+      // Ayni dize satim kaydi / satim istegi icin gecmez (anahtar yon basinadir).
+      expect(exec({ record: { ...record, side: 'sell', capUsd: 0 }, req: { ...req, side: 'sell' } })).toEqual({ code: 'LCX_UNREF_ACK' })
+      // Ayni dize baska bir hisse icin gecmez (anahtar hisse basinadir).
+      expect(exec({ req: { ...req, stockAddress: AAPLO } })).toEqual({ code: 'LCX_UNREF_ACK' })
+      // Baska zincir icin de gecmez.
+      expect(exec({ chainId: 56 })).toEqual({ code: 'LCX_UNREF_ACK' })
+    })
+    it('isaret KAYIT girdisindedir: ekran display.unref i silse ya da yeniden yazsa da onay istenir', async () => {
+      const q = await unrefBuy()
+      delete q.display.unref
+      expect(await lcxEngine.place(placeArgs(q))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_ACK })
+      q.display.unref = null
+      expect(await lcxEngine.place(placeArgs(q))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_ACK })
+      expect(sentOf('SWAP')).toHaveLength(0)
+    })
+    it('referansli teklif + unrefAck true: onay istenmez ve mesajda unrefAck YOK (alan kumesi LCX_PLACE_FIELDS)', async () => {
+      const q = await quoted()
+      expect((await lcxEngine.place(placeArgs(q, { unrefAck: true }))).ok).toBe(true)
+      const m = sentOf('SWAP')[0].message
+      expect(Object.keys(m).sort()).toEqual([...LCX_PLACE_FIELDS].sort())
+      expect(m).not.toHaveProperty('unrefAck')
+    })
+    it('referansli teklif onaysiz da gider; isaret teklif basinadir (referanssiz teklif referansliya sizmaz)', async () => {
+      const qUnref = await unrefBuy()
+      const qRef = await quoted()
+      expect((await lcxEngine.place(placeArgs(qRef))).ok).toBe(true)
+      expect(await lcxEngine.place(placeArgs(qUnref))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_ACK })
+      expect(sentOf('SWAP')).toHaveLength(1)
+      expect(sentOf('SWAP')[0].message).not.toHaveProperty('unrefAck')
+    })
+    it('onay yenilenen teklifte yeniden istenir: yeni referanssiz teklif onaysiz gitmez', async () => {
+      const q1 = await unrefBuy()
+      expect((await lcxEngine.place(placeArgs(q1, { unrefAck: true }))).ok).toBe(true)
+      const q2 = await unrefBuy()
+      expect(await lcxEngine.place(placeArgs(q2))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_ACK })
+    })
+    it('UNREF_ACK hesap / eslesme kontrollerinden SONRA: farkli tutar QUOTE_MISMATCH, farkli hesap ACCOUNT_CHANGED kalir', async () => {
+      const q = await unrefBuy()
+      expect(await lcxEngine.place(placeArgs(q, { request: { ...q.request, amount: '3' } }))).toEqual({ ok: false, code: ENGINE_ERROR.QUOTE_MISMATCH })
+      expect(await lcxEngine.place(placeArgs(q, { accountIndex: IMPORTED }))).toEqual({ ok: false, code: ENGINE_ERROR.ACCOUNT_CHANGED })
+    })
+    it('kullanilmis referanssiz teklif QUOTE_USED (UNREF_ACK degil); ikinci SWAP gitmez', async () => {
+      const q = await unrefBuy()
+      expect((await lcxEngine.place(placeArgs(q, { unrefAck: true }))).ok).toBe(true)
+      expect(await lcxEngine.place(placeArgs(q))).toEqual({ ok: false, code: ENGINE_ERROR.QUOTE_USED })
+      expect(await lcxEngine.place(placeArgs(q, { unrefAck: true }))).toEqual({ ok: false, code: ENGINE_ERROR.QUOTE_USED })
+      expect(sentOf('SWAP')).toHaveLength(1)
+    })
+    it('atsPayload unrefAck ve unref tasimaz (ATS ucret teklifi onay istemez)', async () => {
+      const q = await unrefBuy()
+      const p = lcxEngine.atsPayload(q.request)
+      expect(Object.keys(p.payload).sort()).toEqual(
+        ['amount', 'chainId', 'inTokenAddress', 'index', 'lcxKind', 'lcxQuote', 'outTokenAddress', 'side', 'slippage'],
+      )
+      expect(JSON.stringify(p)).not.toMatch(/unref/)
+    })
+    it('arka planin onay reddi (LCX_UNREF_ACK) UNREF_ACK a, tavan reddi (LCX_UNREF_CAP) UNREF_CAP a esler; teklif used kalir', async () => {
+      const q1 = await unrefBuy()
+      setSwapReply(coded('LCX_UNREF_ACK'))
+      expect(await lcxEngine.place(placeArgs(q1, { unrefAck: true }))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_ACK })
+      expect(await lcxEngine.place(placeArgs(q1, { unrefAck: true }))).toEqual({ ok: false, code: ENGINE_ERROR.QUOTE_USED })
+      const q2 = await unrefBuy()
+      setSwapReply(coded('LCX_UNREF_CAP'))
+      expect(await lcxEngine.place(placeArgs(q2, { unrefAck: true }))).toEqual({ ok: false, code: ENGINE_ERROR.UNREF_CAP })
+    })
+  })
+
   describe('SWAP hatasi esleme tablosu (place)', () => {
     it.each(MAPPING)('%s -> %s', async (_name, reply, code) => {
       const q = await quoted()
@@ -933,9 +1280,21 @@ describe('lcxReplyCode (ATS ucret teklifi reddi -> motor kodu)', () => {
     [{ code: 'LCX_REFUSED', lcxCode: 'no_reference_price' }, ENGINE_ERROR.NO_REFERENCE_PRICE],
     [{ code: 'LCX_REFUSED', lcxCode: 'insufficient_liquidity' }, ENGINE_ERROR.INSUFFICIENT_LIQUIDITY],
     [{ code: 'LCX_UNAVAILABLE' }, ENGINE_ERROR.LCX_UNAVAILABLE],
+    [{ code: 'LCX_SLIPPAGE_LIMIT' }, ENGINE_ERROR.SLIPPAGE_LIMIT],
     [{ code: 'LCX_REQUOTE' }, ENGINE_ERROR.QUOTE_EXPIRED],
     [{ code: 'LCX_QUOTE_MISMATCH', field: 'side' }, ENGINE_ERROR.QUOTE_EXPIRED],
     [{ code: 'LCX_TX_MISMATCH' }, ENGINE_ERROR.LCX_TX_REJECTED],
+    // referanssiz hisse (ozellik A): ATS ucret teklifi de ayni tablolarla okunur
+    [{ code: 'LCX_UNREF_CAP' }, ENGINE_ERROR.UNREF_CAP],
+    [{ code: 'LCX_UNREF_ACK' }, ENGINE_ERROR.UNREF_ACK],
+    [{ code: 'LCX_REFUSED', lcxCode: 'unref_cap' }, ENGINE_ERROR.UNREF_CAP],
+    [{ code: 'LCX_REFUSED', lcxCode: 'unref_price_off' }, ENGINE_ERROR.UNREF_PRICE_OFF],
+    [{ code: 'LCX_REFUSED', lcxCode: 'unref_cost' }, ENGINE_ERROR.UNREF_COST],
+    [{ code: 'LCX_REFUSED', lcxCode: 'unref_buy_paused' }, ENGINE_ERROR.UNREF_BUY_PAUSED],
+    [{ code: 'LCX_REFUSED', lcxCode: 'impact_too_high' }, ENGINE_ERROR.UNREF_COST],
+    [{ code: 'LCX_REFUSED', lcxCode: 'pricing_unreliable' }, ENGINE_ERROR.UNREF_PRICE_OFF],
+    [{ code: 'LCX_REFUSED', lcxCode: 'transfer_tax' }, ENGINE_ERROR.RWA_EXCLUDED],
+    [{ code: 'LCX_REFUSED', lcxCode: 'transfer_blocked' }, ENGINE_ERROR.RWA_EXCLUDED],
   ])('%j -> %s', (reply, beklenen) => {
     expect(lcxReplyCode(reply)).toBe(beklenen)
   })
@@ -956,5 +1315,140 @@ describe('lcxReplyCode (ATS ucret teklifi reddi -> motor kodu)', () => {
   it('motorlar dizininden de disari verilir', async () => {
     const index = await import('./index')
     expect(index.lcxReplyCode).toBe(lcxReplyCode)
+  })
+})
+
+// Piyasa kapali metni: LCX referansi KAPANIS fiyatidir, havuzlar islem gormeye devam eder; sunucu %1 referans korumasini zorlar ve
+// ABD piyasasi kapaliyken alimlarin cogunu below_tolerance ile reddeder. Sebep tutar degil kapali piyasa oldugundan, red govdesi
+// `marketOpen === false` (kesin boolean false) tasiyorsa motor REF_PRICE_OFF yerine REF_PRICE_OFF_CLOSED der. Baska her durum (true,
+// null, yok, "false" dizesi, bozuk lcxDetails) bugunku REF_PRICE_OFF olarak kalir; diger red kodlari marketOpen'dan etkilenmez.
+describe('piyasa kapali: REF_PRICE_OFF_CLOSED (below_tolerance / off_reference + marketOpen === false)', () => {
+  // Canli red govdesinin sunucudan gecen hali (lcxController DETAIL_FIELDS): marketOpen, refDeviationBps, refusalReason ... lcxDetails'a girer.
+  const LIVE_DETAILS = { marketOpen: false, refusalReason: 'below_tolerance', refDeviationBps: -109.93 }
+  const REF_CODES = ['below_tolerance', 'off_reference']
+  const rawRefused = (lcxCode, lcxDetails) => ({ error: `LCX reddetti: ${lcxCode}`, code: 'LCX_REFUSED', lcxCode, lcxDetails })
+  const CLOSED = [
+    ['marketOpen false', { marketOpen: false }],
+    ['canli govde sekli (marketOpen false + sapma alanlari)', LIVE_DETAILS],
+  ]
+  const STAYS = [
+    ['marketOpen true', { marketOpen: true }],
+    ['marketOpen null', { marketOpen: null }],
+    ['marketOpen alani yok', { refDeviationBps: -110 }],
+    ['bos lcxDetails', {}],
+    ['lcxDetails yok', undefined],
+    ['"false" dizesi', { marketOpen: 'false' }],
+    ['0', { marketOpen: 0 }],
+    ['bos dize', { marketOpen: '' }],
+    ['NaN', { marketOpen: NaN }],
+    ['dizi', { marketOpen: [false] }],
+    ['nesne', { marketOpen: { value: false } }],
+    ['lcxDetails dizi', [false]],
+    ['lcxDetails dize', 'marketOpen'],
+    ['lcxDetails true', true],
+    ['lcxDetails null', null],
+  ]
+  const OTHERS = [
+    ['insufficient_liquidity', 'INSUFFICIENT_LIQUIDITY'],
+    ['no_reference_price', 'NO_REFERENCE_PRICE'],
+    ['no_reference_rate', 'NO_REFERENCE_PRICE'],
+    ['use_rwa', 'RWA_EXCLUDED'],
+    ['excluded', 'RWA_EXCLUDED'],
+    ['issuer_mismatch', 'ISSUER_MISMATCH'],
+    ['price_moved', 'QUOTE_EXPIRED'],
+    ['no_route', 'NO_ROUTE'],
+  ]
+  const refCases = (variants) => REF_CODES.flatMap((c) => variants.map(([n, d]) => [c, n, d]))
+
+  describe('quote', () => {
+    beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}))
+    const quoteWith = async (reply, req = buyReq()) => {
+      installChrome({ replies: { SWAP_QUOTE: reply } })
+      return lcxEngine.quote(req)
+    }
+    it.each(refCases(CLOSED))('%s + %s -> REF_PRICE_OFF_CLOSED (errorInfo yok)', async (lcxCode, _n, details) => {
+      const res = await quoteWith(rawRefused(lcxCode, details))
+      expect(res).toEqual({ success: false, code: 'REF_PRICE_OFF_CLOSED' })
+      expect(ENGINE_ERROR[res.code]).toBe(res.code) // kapali kume
+      expect(lcxEngine.errorKey(res.code)).toBe('stockTrade.error.REF_PRICE_OFF_CLOSED')
+      expect(console.error).not.toHaveBeenCalled()
+      expect(send).toHaveBeenCalledTimes(1) // baska motora dusulmez, yeniden sorulmaz
+    })
+    it.each(refCases(STAYS))('%s + %s -> REF_PRICE_OFF (bugunku gibi)', async (lcxCode, _n, details) => {
+      const res = await quoteWith(rawRefused(lcxCode, details))
+      expect(res).toEqual({ success: false, code: 'REF_PRICE_OFF' })
+      expect(lcxEngine.errorKey(res.code)).toBe('stockTrade.error.REF_PRICE_OFF')
+    })
+    it('lcxDetails alani hic olmayan LCX_REFUSED yaniti REF_PRICE_OFF kalir', async () => {
+      expect(await quoteWith({ error: 'x', code: 'LCX_REFUSED', lcxCode: 'below_tolerance' })).toEqual({ success: false, code: 'REF_PRICE_OFF' })
+    })
+    it.each(OTHERS)('%s + marketOpen false -> %s (baska red kodu marketOpen ten etkilenmez)', async (lcxCode, code) => {
+      expect(await quoteWith(rawRefused(lcxCode, LIVE_DETAILS))).toEqual({ success: false, code })
+    })
+    it('satis yolunda da ayni (yon fark etmez)', async () => {
+      expect(await quoteWith(rawRefused('below_tolerance', LIVE_DETAILS), sellReq())).toEqual({ success: false, code: 'REF_PRICE_OFF_CLOSED' })
+      expect(await quoteWith(rawRefused('below_tolerance', { marketOpen: true }), sellReq())).toEqual({ success: false, code: 'REF_PRICE_OFF' })
+    })
+    it('LCX_REFUSED olmayan yanit lcxCode / lcxDetails tasisa da LCX_UNAVAILABLE kalir', async () => {
+      const res = await quoteWith({ error: 'x', code: 'LCX_UNAVAILABLE', lcxCode: 'below_tolerance', lcxDetails: LIVE_DETAILS })
+      expect(res.code).toBe(ENGINE_ERROR.LCX_UNAVAILABLE)
+    })
+    it('kapali piyasa reddinde teklif kaydedilmez: place QUOTE_NOT_FOUND', async () => {
+      const res = await quoteWith(rawRefused('below_tolerance', LIVE_DETAILS))
+      expect(res.quoteId).toBeUndefined()
+      expect(await lcxEngine.place({ quote: { quoteId: res.quoteId }, atsQuoted: ATS_QUOTED })).toEqual({ ok: false, code: ENGINE_ERROR.QUOTE_NOT_FOUND })
+    })
+  })
+
+  describe('place (SWAP yaniti)', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      installChrome({ slippage: 1, replies: { SWAP: { success: true, hash: '0xuserophash' } } })
+    })
+    const quotedPlace = async () => {
+      currentReplies.SWAP_QUOTE = { success: true, data: quoteData() }
+      const q = await lcxEngine.quote(buyReq())
+      expect(q.success).toBe(true)
+      return { quote: q, request: q.request, atsQuoted: ATS_QUOTED, accountIndex: DERIVATION }
+    }
+    const placeWith = async (reply) => {
+      const args = await quotedPlace()
+      currentReplies.SWAP = reply
+      return lcxEngine.place(args)
+    }
+    it.each(refCases(CLOSED))('%s + %s -> REF_PRICE_OFF_CLOSED', async (lcxCode, _n, details) => {
+      expect(await placeWith(rawRefused(lcxCode, details))).toEqual({ ok: false, code: 'REF_PRICE_OFF_CLOSED' })
+      expect(console.error).not.toHaveBeenCalled()
+    })
+    it.each(refCases(STAYS))('%s + %s -> REF_PRICE_OFF (bugunku gibi)', async (lcxCode, _n, details) => {
+      expect(await placeWith(rawRefused(lcxCode, details))).toEqual({ ok: false, code: 'REF_PRICE_OFF' })
+    })
+    it.each(OTHERS)('%s + marketOpen false -> %s', async (lcxCode, code) => {
+      expect(await placeWith(rawRefused(lcxCode, LIVE_DETAILS))).toEqual({ ok: false, code })
+    })
+    it('red sonrasi teklif used kalir (ikinci place QUOTE_USED): kapali piyasa kodu cift gonderim yolu acmaz', async () => {
+      const args = await quotedPlace()
+      currentReplies.SWAP = rawRefused('below_tolerance', LIVE_DETAILS)
+      expect(await lcxEngine.place(args)).toEqual({ ok: false, code: 'REF_PRICE_OFF_CLOSED' })
+      expect(await lcxEngine.place(args)).toEqual({ ok: false, code: ENGINE_ERROR.QUOTE_USED })
+    })
+  })
+
+  describe('lcxReplyCode (ATS ucret teklifi yolu ayni tablo)', () => {
+    it('lcxDetails.marketOpen false -> REF_PRICE_OFF_CLOSED; yok / true / "false" -> REF_PRICE_OFF', () => {
+      for (const lcxCode of REF_CODES) {
+        expect(lcxReplyCode(rawRefused(lcxCode, { marketOpen: false }))).toBe('REF_PRICE_OFF_CLOSED')
+        expect(lcxReplyCode({ code: 'LCX_REFUSED', lcxCode })).toBe('REF_PRICE_OFF')
+        expect(lcxReplyCode(rawRefused(lcxCode, { marketOpen: true }))).toBe('REF_PRICE_OFF')
+        expect(lcxReplyCode(rawRefused(lcxCode, { marketOpen: 'false' }))).toBe('REF_PRICE_OFF')
+      }
+      expect(lcxReplyCode(rawRefused('insufficient_liquidity', { marketOpen: false }))).toBe('INSUFFICIENT_LIQUIDITY')
+    })
+  })
+
+  it('ENGINE_ERROR ve errorKey: REF_PRICE_OFF_CLOSED kapali kumede, kendi anahtarina gider', () => {
+    expect(ENGINE_ERROR.REF_PRICE_OFF_CLOSED).toBe('REF_PRICE_OFF_CLOSED')
+    expect(lcxEngine.errorKey('REF_PRICE_OFF_CLOSED')).toBe('stockTrade.error.REF_PRICE_OFF_CLOSED')
+    expect(lcxEngine.errorKey('REF_PRICE_OFF')).toBe('stockTrade.error.REF_PRICE_OFF')
   })
 })

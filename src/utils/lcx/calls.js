@@ -22,7 +22,14 @@ export const LCX_EXEC_CODES = Object.freeze(['LCX_REQUOTE', 'LCX_QUOTE_MISMATCH'
 //   INSUFFICIENT_BALANCE -- imzadan once bakiye kapisi (executeSwap'in "Insufficient balance" kapisinin karsiligi).
 //   ONCHAIN_FAILED       -- normal yolda onay islemi zincirde dustu (ucret yandi, takas gonderilmedi).
 export const LCX_SHARED_CODES = Object.freeze(['INSUFFICIENT_BALANCE', 'ONCHAIN_FAILED'])
-const CODE_SET = new Set([...LCX_EXEC_CODES, ...LCX_SHARED_CODES])
+// LCX HISSE (RWA) yoluna ozgu kod: kullanicinin kayma ayari LCX'in en fazla %20'sini (2000 bps) asiyor. Arka plan bunu hisse teklifinde / yurutmesinde
+// islem karti ACILMADAN ve LCX'e hicbir istek atmadan dondurur; metni hisse ekraninin motor hata anahtaridir (stockTrade.error.SLIPPAGE_LIMIT,
+// utils/stocks/engines/lcxEngine.js). Genel Takas ekrani bu kodu hic almaz (genel yolda kayma %20'yi asarsa bugunku yonlendiriciye dusulur), bu yuzden
+// ekranin alti kodu (LCX_EXEC_CODES + LCX_SHARED_CODES) ve islem karti tablosu (txErrors.js) ona karsilik tasimaz.
+// Referanssiz hisse (unrefGuard.js) arka plan kodlari da buradadir: LCX_UNREF_CAP (kayitli teklifin tavani asildi; metni motor hata anahtari
+// stockTrade.error.UNREF_CAP) ve LCX_UNREF_ACK (imza istegi referanssiz uyari onayi tasimiyor; stockTrade.error.UNREF_ACK). Ikisi de imzadan ONCE doner.
+export const LCX_STOCK_CODES = Object.freeze(['LCX_SLIPPAGE_LIMIT', 'LCX_UNREF_CAP', 'LCX_UNREF_ACK'])
+const CODE_SET = new Set([...LCX_EXEC_CODES, ...LCX_SHARED_CODES, ...LCX_STOCK_CODES])
 
 // Teklif suresi dolmus / fiyat kaymis: yeniden teklif almak cozer. `stale` ve `store_unavailable` SAVUNMA AMACLI listededir:
 // LCX `store_unavailable`'i 503 ile belgeler (F7) ve sunucumuz 5xx'i 503 lcx_unavailable'a cevirir, yani belgelenen yolda bu kod
@@ -33,7 +40,7 @@ const REQUOTE_REFUSALS = new Set(['QUOTE_EXPIRED', 'price_moved', 'stale', 'stor
 
 export class LcxExecError extends Error {
     /**
-     * @param {'LCX_REQUOTE'|'LCX_QUOTE_MISMATCH'|'LCX_TX_MISMATCH'|'LCX_UNAVAILABLE'|'INSUFFICIENT_BALANCE'|'ONCHAIN_FAILED'} code
+     * @param {'LCX_REQUOTE'|'LCX_QUOTE_MISMATCH'|'LCX_TX_MISMATCH'|'LCX_UNAVAILABLE'|'INSUFFICIENT_BALANCE'|'ONCHAIN_FAILED'|'LCX_SLIPPAGE_LIMIT'|'LCX_UNREF_CAP'|'LCX_UNREF_ACK'} code
      * @param {{ field?: string, lcxCode?: string }} [extra] field: uyusmayan alan (yalniz TX_MISMATCH yanita yazilir);
      *   lcxCode: LCX'in red kodu (yalniz red kaynakli LCX_UNAVAILABLE yanita yazilir).
      */

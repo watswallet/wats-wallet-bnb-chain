@@ -942,7 +942,7 @@ describe('Ozel mod istek envanteri -- Home (Hisseler): LCX satirlari ve /lcx/sto
         try {
             await ekranKur(Home, 'Home', { gizli: false, onCapture: hisseler, depo: { lcx_stock_rows: BAYAT_KAYIT } })
             expect(lcxFetchleri().length).toBeGreaterThan(0)
-            expect(lcxFetchleri()[0].yol.endsWith('/lcx/stocks')).toBe(true)
+            expect(lcxFetchleri()[0].yol.endsWith('/lcx/stocks?v=2')).toBe(true)
         } finally {
             hata.mockRestore()
         }

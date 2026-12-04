@@ -1,0 +1,2 @@
+Partner brand marks (shown as <img>, never inlined).
+- lcx-dex-mark.svg: LCX Liberty DEX mark (file LCX-Liberty-DEX-mark.svg), given by the owner on 2026-11-24 for the "Powered by LCX DEX" line on the Swap screen. 1406 bytes, sha256 e6b8ecfa3fc91d98bf5e9b50131206cdaff07fa87028b03c64c6e4635ceee569. Checked before adding: no script, no event handler, no external reference (only internal url(#...) gradients and a clip path).

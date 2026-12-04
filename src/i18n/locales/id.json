@@ -1413,6 +1413,7 @@
       "retry": "Coba lagi",
       "atsBlocked": "Biaya ATS tidak dapat ditanggung",
       "confirmImpact": "Konfirmasi dampak harga",
+      "confirmUnref": "Centang kotak untuk melanjutkan",
       "useMin": "Gunakan minimum",
       "useBalance": "Gunakan seluruh saldo"
     },
@@ -1539,12 +1540,19 @@
       "SWAP_REVERTED": "Transaksi tidak dieksekusi on-chain (harga mungkin telah bergerak), coba lagi. Biaya jaringan mungkin telah dipungut.",
       "CHAIN_UNSUPPORTED": "Tindakan ini tidak didukung",
       "REF_PRICE_OFF": "Harga lebih dari 1% lebih buruk daripada harga acuan. Coba jumlah yang lebih kecil atau coba lagi nanti.",
+      "REF_PRICE_OFF_CLOSED": "Pasar sedang tutup. Harga diukur terhadap harga penutupan terakhir dan saat ini berbeda lebih dari 1%. Coba lagi saat pasar dibuka.",
       "NO_REFERENCE_PRICE": "Saat ini tidak ada harga acuan untuk saham ini, sehingga perdagangan dihentikan sementara.",
       "INSUFFICIENT_LIQUIDITY": "Likuiditas tidak cukup untuk jumlah ini.",
       "RWA_EXCLUDED": "Saham ini tidak dapat diperdagangkan saat ini.",
       "ISSUER_MISMATCH": "Detail saham tidak cocok, sehingga transaksi dihentikan demi keamanan.",
       "LCX_UNAVAILABLE": "Perdagangan saham sedang tidak tersedia untuk sementara. Coba lagi nanti.",
-      "LCX_TX_REJECTED": "Transaksi tidak lolos pemeriksaan keamanan dan tidak dikirim."
+      "LCX_TX_REJECTED": "Transaksi tidak lolos pemeriksaan keamanan dan tidak dikirim.",
+      "SLIPPAGE_LIMIT": "Toleransi slippage melebihi 20%. Saham ini diperdagangkan dengan slippage maksimal 20%; turunkan di pengaturan Tukar.",
+      "UNREF_CAP": "Jumlah ini melebihi batas per transaksi untuk saham ini. Coba jumlah yang lebih kecil.",
+      "UNREF_PRICE_OFF": "Harga pool dan harga pasar tidak cocok saat ini. Coba jumlah yang lebih kecil atau coba lagi nanti.",
+      "UNREF_COST": "Total biaya transaksi ini terlalu tinggi. Coba jumlah yang lebih kecil.",
+      "UNREF_BUY_PAUSED": "Pembelian saham ini sedang dijeda. Penjualan tetap berjalan.",
+      "UNREF_ACK": "Baca dan setujui pemberitahuan terlebih dahulu."
     }
   },
   "atsSale": {
@@ -1601,6 +1609,7 @@
     "unsupportedChainDesc": "Fitur tukar tidak tersedia di jaringan ini. Beralihlah ke jaringan yang didukung untuk melanjutkan.",
     "quoteFailed": "Penawaran harga tidak dapat diambil",
     "quoteFailedDesc": "Permintaan penawaran harga gagal. Periksa koneksi Anda dan coba lagi.",
+    "poweredByLcx": "Didukung oleh LCX DEX",
     "lcx": {
       "belowTolerance": "Penukaran ini saat ini jauh dari harga wajar. Coba jumlah yang lebih kecil.",
       "offPeg": "Koin yang akan Anda terima saat ini menyimpang jauh dari 1 dolar; penukaran dihentikan.",
@@ -2152,6 +2161,19 @@
     "label": "Pilihan jaringan",
     "single": "Jaringan: {network}"
   },
+  "stockUnref": {
+    "badge": "Tanpa harga acuan",
+    "sellOnly": "Hanya jual",
+    "body": "Saham ini tidak memiliki harga acuan independen. Dompet hanya membandingkan setiap penawaran dengan harga pasar token itu sendiri (CoinGecko) dan membatasi setiap pembelian hingga {cap}. Jika pasar itu menyimpang dari harga saham sebenarnya, misalnya saat akhir pekan, dompet tidak dapat melihatnya.",
+    "bodySell": "Saham ini tidak memiliki harga acuan independen. Dompet hanya membandingkan setiap penawaran dengan harga pasar token itu sendiri (CoinGecko). Penjualan tidak diblokir; Anda diberi peringatan jika harga jauh dari harga pasar tersebut. Jika pasar itu menyimpang dari harga saham sebenarnya, misalnya saat akhir pekan, dompet tidak dapat melihatnya.",
+    "ack": "Saya mengerti: saham ini tidak memiliki harga acuan independen.",
+    "marketPrice": "Harga pasar (CoinGecko)",
+    "marketGap": "Selisih dari harga pasar: {pct}",
+    "warn": {
+      "price": "Harga ini jauh dari harga pasar atau biayanya besar. Anda tetap bisa menjual; periksa jumlahnya dulu.",
+      "noMarket": "Harga pasar tidak dapat diperiksa saat ini."
+    }
+  },
   "stockIssuer": {
     "bstocks": "bStocks",
     "xstocks": "xStocks",
@@ -2193,12 +2215,14 @@
         "how": {
           "bstocks": "Dibeli dan dijual secara instan",
           "xstocks": "Anda membuat pesanan, lalu pesanan selesai saat ada yang cocok. Hingga 30 menit",
-          "lcx": "Diperdagangkan di LCX Liberty DEX. Setiap harga dicek terhadap harga referensi Chainlink (paling banyak 1% lebih buruk)."
+          "lcx": "Diperdagangkan di LCX Liberty DEX. Setiap harga dicek terhadap harga referensi Chainlink (paling banyak 1% lebih buruk).",
+          "lcxUnref": "Diperdagangkan di LCX Liberty DEX. Saham ini tidak memiliki harga acuan Chainlink. Setiap penawaran dibandingkan dengan harga pasar token (CoinGecko). Setiap pembelian dibatasi."
         },
         "closed": {
           "bstocks": "Buka 24/7. Harga dapat sedikit menyimpang dari harga sebenarnya",
           "xstocks": "Pembelian ditutup, penjualan dibuka",
-          "lcx": "Anda bisa bertransaksi saat pasar AS tutup; acuannya adalah harga penutupan terakhir."
+          "lcx": "Anda bisa bertransaksi saat pasar AS tutup; acuannya adalah harga penutupan terakhir.",
+          "lcxUnref": "Anda bisa bertransaksi saat pasar AS tutup. Namun harga token dapat menjauh dari penutupan terakhir saham. Dompet tidak dapat melihatnya."
         }
       },
       "networksFallback": "Ethereum, BNB Smart Chain, atau Arbitrum One",

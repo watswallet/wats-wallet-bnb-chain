@@ -12,6 +12,7 @@
                     <div class="min-w-0">
                         <h2 class="text-[19px] font-extrabold leading-tight truncate">{{ header.name }}</h2>
                         <span class="text-[11px] font-extrabold text-slate-500 dark:text-zinc-400 uppercase tracking-[0.08em]">{{ header.ticker }}</span>
+                        <span v-if="unrefBadge" :data-stock-unref-badge="unrefBadge.kind" class="ml-1.5 text-[9px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 px-1.5 py-0.5 rounded uppercase tracking-wider">{{ $t(unrefBadge.key) }}</span>
                     </div>
                 </div>
                 <button
@@ -172,6 +173,7 @@ import { applyNetworkChange } from '../../utils/applyNetworkChange'
 import { isResolvableChainId } from '../../utils/chainIdentity'
 import { RANGES, DEFAULT_RANGE, rangeDays, headerModel, sameChainOptions, infoBlocks, canSell, hasChart, updatedAtMs } from '../../utils/stocks/stockDetailModel'
 import { issuerDisplayName } from '../../utils/stocks/issuerNames'
+import { unrefBadgeOf } from '../../utils/stocks/unrefView'
 import { UNKNOWN_TEXT } from '../../utils/stocksTab'
 import { tokenLogo } from '../../utils/tokenLogo'
 import { chainName } from '../../utils/chainLogo'
@@ -202,6 +204,8 @@ const network = networkStore()
 
 // Kimlik: Home/Varliklar `selected_token_ref` yazar; katalog tek yetkili (TK1/TK2).
 const entry = computed(() => stockEntryForRef(crypto.selected_token_ref))
+// Referanssiz satir etiketi (ozellik A, spec 5.4): satirdan okunur, ticker'in yaninda gorunur. Referansli / statik satirda null.
+const unrefBadge = computed(() => unrefBadgeOf(entry.value))
 
 // Veri katmani hesap adresi bilindikten sonra kurulur (bakiye okumasi sahibe baglidir).
 // O ana kadar baslik katalogdan cizilir; diger bolumler "yukleniyor/tire" halindedir.

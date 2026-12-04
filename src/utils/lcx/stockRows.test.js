@@ -1,9 +1,10 @@
 // stockRows.js -- /lcx/stocks satirlarinin chrome.storage.local onbellegi ve yukleyicisi (Bolum 2, Gorev 4).
 // Bayrak ve gizli moda BAKMAZ: cagiran (Gorev 5, 9) bakar. Depo okumak ag istegi degildir.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { getAddress } from 'ethers'
 import { LCX_STOCK_ROWS_KEY, hydrateLcxStockRows, refreshLcxStockRows } from './stockRows.js'
 import { LcxUnavailableError } from './client.js'
-import { lcxStockRows, stockEntry, setLcxStockRows, _resetLcxStockRows } from '../tokenizedStocks'
+import { lcxStockRows, lcxUnrefConfig, stockEntry, setLcxStockRows, _resetLcxStockRows } from '../tokenizedStocks'
 
 // Sunucunun /lcx/stocks satir bicimi (server/test/fixtures/lcx/rwa-assets.json -> applyStockFilter).
 const TSLAC = {
@@ -37,9 +38,32 @@ const GMEON = {
     depthUsd: 42234.209440152175,
 }
 
+// Referanssiz satir (GET /lcx/stocks?v=2, server/utils/lcxUnreferenced.js bicimi): Base HIMSC, priceUsd null, gorunen fiyat marketUsd.
+const HIMSC = {
+    chainId: 8453,
+    address: getAddress('0x' + 'c3'.repeat(20)),
+    symbol: 'HIMSC',
+    name: 'Hims & Hers Health (Coinbase Tokenized Stocks)',
+    decimals: 8,
+    issuer: 'coinbase',
+    underlying: 'HIMS',
+    category: 'stocks',
+    priceUsd: null,
+    priceSource: null,
+    priceUpdatedAt: null,
+    marketHours: 'us_equities',
+    depthUsd: 31250.5,
+    referenced: false,
+    mode: 'full',
+    marketUsd: 15.34,
+    marketUpdatedAt: 1_795_099_940,
+}
+const UNREF_CFG = { mode: 'on', capUsd: 1000, sellCapUsd: 0, maxSlippageBps: 200 }
+
 const NOW = 1_795_100_000_000
 const reply = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body })
 const stocksBody = (rows, extra = {}) => ({ success: true, usEquitiesOpen: true, asOf: NOW - 5_000, rows, ...extra })
+const stocksBodyV2 = (rows, unreferenced = UNREF_CFG, extra = {}) => stocksBody(rows, { v: 2, unreferenced, ...extra })
 
 // chrome.storage.local benzeri bellek ici depo (promise API).
 function memoryStorage(initial = {}) {
@@ -52,6 +76,7 @@ function memoryStorage(initial = {}) {
 }
 
 const record = (over = {}) => ({
+    v: 2,
     fetchedAt: NOW - 30_000,
     asOf: NOW - 40_000,
     usEquitiesOpen: true,
@@ -76,7 +101,7 @@ describe('LCX_STOCK_ROWS_KEY', () => {
 })
 
 describe('refreshLcxStockRows', () => {
-    it('depo bos, fetch basarili -> satirlar kurulur, depoya { fetchedAt, asOf, usEquitiesOpen, rows } yazilir', async () => {
+    it('depo bos, fetch basarili (eski sunucu: v2 yok) -> satirlar kurulur, depoya { v:2, fetchedAt, asOf, usEquitiesOpen, rows, unref:null } yazilir', async () => {
         const storage = memoryStorage()
         const fetchImpl = vi.fn(async () => reply(200, stocksBody([TSLAC, GMEON], { usEquitiesOpen: false, asOf: NOW - 7_000 })))
 
@@ -84,17 +109,93 @@ describe('refreshLcxStockRows', () => {
 
         expect(result).toEqual({ ok: true, count: 2, fetched: true })
         expect(fetchImpl).toHaveBeenCalledTimes(1)
-        expect(fetchImpl.mock.calls[0][0]).toBe('https://api.example.test/lcx/stocks')
+        expect(fetchImpl.mock.calls[0][0]).toBe('https://api.example.test/lcx/stocks?v=2')
         expect(fetchImpl.mock.calls[0][1].method).toBe('GET')
         expect(lcxStockRows().map((r) => r.symbol)).toEqual(['TSLAC', 'GMEON'])
         expect(stockEntry(8453, TSLAC.address)).toMatchObject({ source: 'lcx', marketOpen: false })
         expect(storage.set).toHaveBeenCalledTimes(1)
         expect(storage.data[LCX_STOCK_ROWS_KEY]).toEqual({
+            v: 2,
             fetchedAt: NOW,
             asOf: NOW - 7_000,
             usEquitiesOpen: false,
             rows: [TSLAC, GMEON],
+            unref: null,
         })
+        expect(lcxUnrefConfig()).toBeNull()
+    })
+
+    it('v2 yaniti ([TSLAC, HIMSC] + unreferenced) -> HIMSC de kurulur, ayar katmanda, depo { v:2, ..., unref } yazilir', async () => {
+        const storage = memoryStorage()
+        const fetchImpl = vi.fn(async () => reply(200, stocksBodyV2([TSLAC, HIMSC], UNREF_CFG, { usEquitiesOpen: false, asOf: NOW - 7_000 })))
+
+        const result = await refreshLcxStockRows({ maxAgeMs: 60_000, storage, fetchImpl, now: () => NOW })
+
+        expect(result).toEqual({ ok: true, count: 2, fetched: true })
+        expect(fetchImpl.mock.calls[0][0]).toBe('https://api.example.test/lcx/stocks?v=2')
+        expect(lcxStockRows().map((r) => r.symbol)).toEqual(['TSLAC', 'HIMSC'])
+        expect(stockEntry(8453, HIMSC.address)).toMatchObject({ referenced: false, mode: 'full', priceUsd: 15.34, priceSource: 'market' })
+        expect(lcxUnrefConfig()).toEqual(UNREF_CFG)
+        expect(storage.data[LCX_STOCK_ROWS_KEY]).toEqual({
+            v: 2,
+            fetchedAt: NOW,
+            asOf: NOW - 7_000,
+            usEquitiesOpen: false,
+            rows: [TSLAC, HIMSC],
+            unref: UNREF_CFG,
+        })
+    })
+
+    it('v2 gecerli degil (capUsd yok): referanssiz satir hic kurulmaz ve depoya yazilmaz; unref null', async () => {
+        const storage = memoryStorage()
+        const fetchImpl = vi.fn(async () => reply(200, stocksBodyV2([TSLAC, HIMSC], { mode: 'on' })))
+
+        const result = await refreshLcxStockRows({ maxAgeMs: 60_000, storage, fetchImpl, now: () => NOW })
+
+        expect(result).toEqual({ ok: true, count: 1, fetched: true })
+        expect(lcxStockRows().map((r) => r.symbol)).toEqual(['TSLAC'])
+        expect(lcxUnrefConfig()).toBeNull()
+        expect(storage.data[LCX_STOCK_ROWS_KEY].rows).toEqual([TSLAC])
+        expect(storage.data[LCX_STOCK_ROWS_KEY].unref).toBeNull()
+        expect(storage.data[LCX_STOCK_ROWS_KEY].v).toBe(2)
+    })
+
+    it('v\'siz (1.10.4\'ten kalma) 30 sn\'lik kayit maxAgeMs 60 000 ile BAYAT sayilir (fetch gider); v:2 ile taze (fetch yok)', async () => {
+        const legacy = record()
+        delete legacy.v
+        const staleStorage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: legacy })
+        const fetchImpl = vi.fn(async () => reply(200, stocksBody([TSLAC])))
+        const stale = await refreshLcxStockRows({ maxAgeMs: 60_000, storage: staleStorage, fetchImpl, now: () => NOW })
+        expect(stale).toEqual({ ok: true, count: 1, fetched: true })
+        expect(fetchImpl).toHaveBeenCalledTimes(1)
+        expect(staleStorage.data[LCX_STOCK_ROWS_KEY].v).toBe(2)
+
+        _resetLcxStockRows()
+        const freshStorage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record() })
+        const noFetch = vi.fn()
+        const fresh = await refreshLcxStockRows({ maxAgeMs: 60_000, storage: freshStorage, fetchImpl: noFetch, now: () => NOW })
+        expect(fresh).toEqual({ ok: true, count: 2, fetched: false })
+        expect(noFetch).not.toHaveBeenCalled()
+
+        // v degeri 2'den baska (1, '2', gelecek surum) da bayat
+        for (const v of [1, '2', 3, null]) {
+            _resetLcxStockRows()
+            const other = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record({ v }) })
+            const f = vi.fn(async () => reply(200, stocksBody([TSLAC])))
+            expect((await refreshLcxStockRows({ maxAgeMs: 60_000, storage: other, fetchImpl: f, now: () => NOW })).fetched, String(v)).toBe(true)
+        }
+    })
+
+    it('taze v:2 depo kaydi + unref: referanssiz satir ve ayar agsiz kurulur', async () => {
+        const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record({ rows: [TSLAC, HIMSC], unref: UNREF_CFG }) })
+        const fetchImpl = vi.fn()
+
+        const result = await refreshLcxStockRows({ maxAgeMs: 60_000, storage, fetchImpl, now: () => NOW })
+
+        expect(result).toEqual({ ok: true, count: 2, fetched: false })
+        expect(fetchImpl).not.toHaveBeenCalled()
+        expect(stockEntry(8453, HIMSC.address)).toMatchObject({ referenced: false })
+        expect(lcxUnrefConfig()).toEqual(UNREF_CFG)
     })
 
     it('depo 30 sn yasinda, maxAgeMs 60 000 -> fetch cagrilmaz; depodaki satirlar kurulur', async () => {
@@ -330,6 +431,104 @@ describe('hydrateLcxStockRows', () => {
         const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record({ asOf: Date.now() - 1_000, usEquitiesOpen: true }) })
         await hydrateLcxStockRows({ storage })
         expect(stockEntry(8453, TSLAC.address).marketOpen).toBe(true)
+    })
+})
+
+// REFERANSSIZ SATIRLAR VE LISTE AYARI (Gorev 12): ayar kayitla birlikte saklanir; ayarsiz referanssiz satir kurulmaz. Hydrate YAS ve SURUM
+// bakmaz (kimlik ve SATIS amacli okuma): v'siz kayit da uygulanir, ama ayar yoksa yalniz referansli satirlar gelir.
+describe('hydrateLcxStockRows: referanssiz satirlar ve liste ayari', () => {
+    const symbols = () => lcxStockRows().map((r) => r.symbol)
+
+    it("v'siz (1.10.4'ten kalma) kaydin satirlari UYGULANIR (readRecord reddetmez); lcxUnrefConfig() null", async () => {
+        const legacy = record()
+        delete legacy.v
+        const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: legacy })
+
+        expect(await hydrateLcxStockRows({ storage, now: () => NOW })).toBe(2)
+        expect(symbols()).toEqual(['TSLAC', 'GMEON'])
+        expect(lcxUnrefConfig()).toBeNull()
+    })
+
+    it("v'siz kayitta referanssiz satir varsa (ayar yok) HIMSC dusurulur", async () => {
+        const legacy = record({ rows: [TSLAC, HIMSC] })
+        delete legacy.v
+        const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: legacy })
+
+        expect(await hydrateLcxStockRows({ storage, now: () => NOW })).toBe(1)
+        expect(symbols()).toEqual(['TSLAC'])
+        expect(lcxUnrefConfig()).toBeNull()
+    })
+
+    it('unref eksik, null ya da { capUsd: 0 } -> HIMSC dusurulur, ayar null', async () => {
+        for (const extra of [{}, { unref: null }, { unref: { capUsd: 0 } }, { unref: { mode: 'on' } }]) {
+            _resetLcxStockRows()
+            const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record({ rows: [TSLAC, HIMSC], ...extra }) })
+            expect(await hydrateLcxStockRows({ storage, now: () => NOW }), JSON.stringify(extra)).toBe(1)
+            expect(symbols()).toEqual(['TSLAC'])
+            expect(lcxUnrefConfig()).toBeNull()
+        }
+    })
+
+    it('gecerli unref ile HIMSC listelenir ve ayar katmanda', async () => {
+        const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record({ rows: [TSLAC, HIMSC], unref: UNREF_CFG }) })
+
+        expect(await hydrateLcxStockRows({ storage, now: () => NOW })).toBe(2)
+        expect(symbols()).toEqual(['TSLAC', 'HIMSC'])
+        expect(lcxUnrefConfig()).toEqual(UNREF_CFG)
+    })
+
+    it('hydrate aninda marketUpdatedAt 30 dk dan eski: satir ve ayar KALIR, priceUsd (ve damgasi) null, mode degismez', async () => {
+        const stale = { ...HIMSC, marketUpdatedAt: NOW / 1000 - 31 * 60 }
+        const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record({ rows: [TSLAC, stale], unref: UNREF_CFG }) })
+
+        expect(await hydrateLcxStockRows({ storage, now: () => NOW })).toBe(2)
+        expect(symbols()).toEqual(['TSLAC', 'HIMSC'])
+        expect(stockEntry(8453, HIMSC.address)).toMatchObject({ referenced: false, mode: 'full', priceUsd: null, priceUpdatedAt: null })
+        expect(lcxUnrefConfig()).toEqual(UNREF_CFG)
+        // Kontrol: ayni kayit taze damgayla fiyat tasir (dusme yalniz damga yasindan).
+        _resetLcxStockRows()
+        const fresh = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record({ rows: [TSLAC, HIMSC], unref: UNREF_CFG }) })
+        await hydrateLcxStockRows({ storage: fresh, now: () => NOW })
+        expect(stockEntry(8453, HIMSC.address).priceUsd).toBe(15.34)
+    })
+
+    it('hydrate-satis (D-5): ag yokken sahip satar. v:2 kayit + unref + HIMSC sell_only -> listelenir; bayat depoyla refresh (fetch reddeder) { ok:false }, HIMSC ve ayar yerinde', async () => {
+        const stored = record({
+            fetchedAt: NOW - 3_600_000,
+            rows: [TSLAC, { ...HIMSC, mode: 'sell_only' }],
+            unref: UNREF_CFG,
+        })
+        const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: stored })
+
+        expect(await hydrateLcxStockRows({ storage, now: () => NOW })).toBe(2)
+        expect(stockEntry(8453, HIMSC.address)).toMatchObject({ referenced: false, mode: 'sell_only' })
+        expect(lcxUnrefConfig()).toEqual(UNREF_CFG)
+
+        const fetchImpl = vi.fn(async () => { throw new TypeError('Failed to fetch') })
+        const result = await refreshLcxStockRows({ maxAgeMs: 60_000, storage, fetchImpl, now: () => NOW })
+
+        expect(result).toEqual({ ok: false, count: 2, fetched: false })
+        expect(fetchImpl).toHaveBeenCalledTimes(1)
+        expect(symbols()).toEqual(['TSLAC', 'HIMSC'])
+        expect(stockEntry(8453, HIMSC.address)).toMatchObject({ mode: 'sell_only' })
+        expect(lcxUnrefConfig()).toEqual(UNREF_CFG)
+        expect(storage.set).not.toHaveBeenCalled()
+    })
+
+    it('daha yeni kayit referanssiz satiri ve ayari birlikte degistirir; sonra gelen ESKI kayit ikisini de ezmez', async () => {
+        const storage = memoryStorage({ [LCX_STOCK_ROWS_KEY]: record({ fetchedAt: NOW - 30_000, rows: [TSLAC] }) })
+        await hydrateLcxStockRows({ storage, now: () => NOW })
+        expect(symbols()).toEqual(['TSLAC'])
+        expect(lcxUnrefConfig()).toBeNull()
+
+        storage.data[LCX_STOCK_ROWS_KEY] = record({ fetchedAt: NOW - 10_000, rows: [TSLAC, HIMSC], unref: UNREF_CFG })
+        expect(await hydrateLcxStockRows({ storage, now: () => NOW })).toBe(2)
+        expect(lcxUnrefConfig()).toEqual(UNREF_CFG)
+
+        storage.data[LCX_STOCK_ROWS_KEY] = record({ fetchedAt: NOW - 90_000, rows: [TSLAC] })
+        expect(await hydrateLcxStockRows({ storage, now: () => NOW })).toBe(2)
+        expect(symbols()).toEqual(['TSLAC', 'HIMSC'])
+        expect(lcxUnrefConfig()).toEqual(UNREF_CFG)
     })
 })
 

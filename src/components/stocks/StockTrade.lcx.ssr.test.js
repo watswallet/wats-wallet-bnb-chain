@@ -387,6 +387,7 @@ describe('StockTrade.vue -- LCX likidite tavani (INSUFFICIENT_LIQUIDITY + errorI
 
     it.each([
         ['REF_PRICE_OFF', "more than 1% worse"],
+        ['REF_PRICE_OFF_CLOSED', 'The market is closed'],
         ['NO_REFERENCE_PRICE', 'no reference price'],
         ['RWA_EXCLUDED', "can't be traded"],
         ['ISSUER_MISMATCH', "didn't match"],
@@ -491,6 +492,43 @@ describe('StockTrade.vue -- pancake ve cow ekranlari usesAts alaniyla bugunku gi
     it('xStocks ekraninda odeme tokenleri yalniz USDC / USDT (native yok)', async () => {
         const { html } = await mount({ selected: cowRef, chainId: 1 })
         expect(payOrder(html)).toEqual(['USDC', 'USDT'])
+    })
+})
+
+// Gorev L1: baslik logosu satirin kendi gorseli once (LCX logo tablosu, bStocks katalogu), sunucu kaydi sonra (StockDetail ile ayni sira).
+describe('StockTrade.vue -- baslik logosu (Gorev L1)', () => {
+    const TSLAC_LOGO = 'https://coin-images.coingecko.com/coins/images/102178285/large/tsla-200.png?1789234081'
+    const headerImg = (html) => (html.match(/<img[^>]*data-stock-logo[^>]*>/) ?? [''])[0]
+    const SONYC = { ...TSLAC, address: '0x' + 'd5'.repeat(20), symbol: 'SONYC', name: 'Sony (Coinbase Tokenized Stocks)', underlying: 'SONY' }
+
+    it('LCX satiri: tablodaki sirket logosu (large), detay ekraniyla ayni; yer tutucu yok; sunucuya kimlik istegi yok', async () => {
+        const { html } = await mount()
+        expect(headerImg(html)).toContain(`src="${TSLAC_LOGO}"`)
+        expect(html).not.toContain('data-stock-logo-placeholder')
+        expect(axiosMock.post).not.toHaveBeenCalled()
+    })
+
+    it('logosuz LCX satiri (tabloda ve kardeste yok): bas harfli yer tutucu (mevcut davranis)', async () => {
+        setLcxStockRows([TSLAC, GMEON, SONYC], { usEquitiesOpen: true })
+        const { html } = await mount({ selected: lcxRef(SONYC) })
+        expect(headerImg(html)).toBe('')
+        expect(text((html.match(/<span[^>]*data-stock-logo-placeholder[^>]*>[\s\S]*?<\/span>/) ?? [''])[0])).toBe('S')
+    })
+
+    it('bStocks: satirin katalog gorseli sunucu kaydinin gorselinden ONCE gelir', async () => {
+        axiosMock.post = vi.fn(async () => ({
+            status: 200, data: { tokens: [{ coingecko_id: BSTOCK.coingecko_id, image: { large: 'https://img.test/sunucu.png' }, market_data: { priceUSD: 250 } }] },
+        }))
+        const { html } = await mount({ selected: 'bstock', chainId: 56 })
+        expect(BSTOCK.image?.large).toMatch(/^https:\/\/coin-images\.coingecko\.com\//)
+        expect(headerImg(html)).toContain(`src="${BSTOCK.image.large}"`)
+        expect(html).not.toContain('https://img.test/sunucu.png')
+    })
+
+    it('yuklenemeyen logo adresi (@error) yer tutucuya duser', async () => {
+        const { html } = await mount({ setup: (s) => { s.failedLogo = TSLAC_LOGO } })
+        expect(headerImg(html)).toBe('')
+        expect(html).toContain('data-stock-logo-placeholder')
     })
 })
 

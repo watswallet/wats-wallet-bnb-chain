@@ -198,11 +198,12 @@
                      ve mutlak konumlu gonder butonunu o temizliyor. -->
                 <div class="flex flex-col gap-3">
                     
-                    <div v-if="swapData" class="w-full bg-white dark:bg-white/5 rounded-xl p-3 border border-slate-200 dark:border-white/5 flex flex-col gap-2 animate-fade-in-up shadow-sm dark:shadow-none transition-colors duration-300">
+                    <div v-if="swapData" data-swap-quote-card class="w-full bg-white dark:bg-white/5 rounded-xl p-3 border border-slate-200 dark:border-white/5 flex flex-col gap-2 animate-fade-in-up shadow-sm dark:shadow-none transition-colors duration-300">
                         <div class="flex justify-between items-center text-xs text-slate-500 dark:text-zinc-400">
                             <span>{{ $t('swap.exchangeRate') }}</span>
                             <span class="text-slate-700 dark:text-zinc-200 font-mono transition-colors duration-300">1 {{ crypto.swap.inToken.symbol.toUpperCase() }} ≈ {{ swapData.exchangeRate }} {{ crypto.swap.outToken.symbol.toUpperCase() }}</span>
                         </div>
+                        <p v-if="lcxCreditShown" data-swap-lcx-credit class="flex items-center gap-1 text-[11px] text-slate-500 dark:text-zinc-400 transition-colors duration-300"><img src="/images/partners/lcx-dex-mark.svg" alt="" aria-hidden="true" draggable="false" class="w-3.5 h-3.5 shrink-0"><span>{{ $t('swap.poweredByLcx') }}</span></p>
                         <!-- ATS SATISI (spec §6.3): fiyat, kaynak, komisyon ve ag ucreti. Odenecek tutar ve
                              alinacak ATS zaten yukaridaki iki kutuda. Fiyat okunamazsa satiri CIZILMEZ. -->
                         <template v-if="saleRoute && swapData.saleQuote">
@@ -869,6 +870,10 @@ const LCX_REFUSAL_KEYS = {
 }
 const lcxRefusal = ref(null)
 const lcxNotice = ref(null)
+// Ortaklik satiri (Gorev L1): GOSTERILEN teklif LCX'inse (motor lcx VE lcxQuote var), teklif yuklenmiyorken ve teklif hatasi yokken tek,
+// sade bir metin satiri (swap.poweredByLcx). Yalniz ekrandaki durumu okur; hicbir istek atmaz.
+const lcxCreditShown = computed(() => !swapLoading.value && !quoteError.value
+    && swapData.value?.routerType?.name === 'lcx' && Boolean(swapData.value.lcxQuote))
 
 // `lcxDetails` GUVENILMEZ sunucu verisidir: yalniz `fillsUpTo` okunur, ham birim (rakam dizgesi ya da tam sayi) olmali ve
 // girdi tokeninin ondaligiyla bicimlenir. Gecersiz / sifir / bicimlenemeyen deger null: cagiran "en fazla {max}" demez.

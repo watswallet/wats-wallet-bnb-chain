@@ -415,6 +415,316 @@ describe('useStockEngineGates -- usesAts motor alani (Gorev 8)', () => {
     })
 })
 
+// Gorev 17: referanssiz hisse onayi. Onay `chain:hisse:yon` anahtarlidir, `acknowledged`dan AYRIDIR ve teklif yenilenince silinmez.
+const UNREF_KEY = '56:0x0000000000000000000000000000000000000abc:buy'
+const unrefDisplay = (over = {}) => ({
+    side: 'buy',
+    capUsd: 1000,
+    market: { usd: 15.34, updatedAt: 1795361940 },
+    devBps: 15,
+    costBps: 15,
+    warnings: [],
+    ...over,
+})
+// `unref` verilmezse gecerli blok; ACIKCA `undefined` verilirse blok yok (varsayilan parametre undefined'i yutardi).
+const unrefQuote = (opts = {}) => {
+    const { request = {}, quoteId = 'ps_1', priceImpact = { pct: 0.3, high: false, unmeasured: false } } = opts
+    const unref = 'unref' in opts ? opts.unref : unrefDisplay()
+    return reactive({
+        state: 'ready',
+        quoteId,
+        result: { success: true, request: { ...REQUEST, ...request }, display: { priceImpact, unref } },
+    })
+}
+// Ekranin yeniden teklifi: once 'loading' (sonuc yok), sonra ayni istekle yeni sonuc.
+const requote = async (quote, { quoteId, request = {}, unref = unrefDisplay() }) => {
+    quote.state = 'loading'
+    quote.result = null
+    await settle()
+    quote.quoteId = quoteId
+    quote.result = { success: true, request: { ...REQUEST, ...request }, display: { priceImpact: { pct: 0.3, high: false, unmeasured: false }, unref } }
+    quote.state = 'ready'
+    await settle()
+}
+
+describe('useStockEngineGates -- referanssiz onay (Gorev 17)', () => {
+    describe('onay-engeli', () => {
+        it('ATS ucreti bitince extraBlock unref-ack, anahtar chain:hisse:yon; onay verilince ek engel kalkar', async () => {
+            const { api } = setup({ quote: unrefQuote() })
+            await settle()
+            expect(api.atsQuoted.value).not.toBeNull()
+            expect(api.unref.value).toEqual(unrefDisplay())
+            expect(api.unrefAckKey.value).toBe(UNREF_KEY)
+            expect(api.unrefAck.value).toBe(false)
+            expect(api.extraBlock.value).toBe('unref-ack')
+
+            api.unrefAck.value = true
+            expect(api.unrefAck.value).toBe(true)
+            expect(api.extraBlock.value).toBeNull()
+
+            api.unrefAck.value = false
+            expect(api.unrefAck.value).toBe(false)
+            expect(api.extraBlock.value).toBe('unref-ack')
+        })
+
+        // Ekranin yazim yolu (StockTrade.vue: `gates = reactive(useStockEngineGates(...))`, `v-model="gates.unrefAck"`): atama reactive
+        // sarmalayicidan yazilabilir computed'a ulasmali (final inceleme cli-catalog-engine-6 / tests-5, N9). Computed setter'ini kaybederse kirmizi.
+        it('reactive sarmalayici uzerinden atama (v-model yolu): gates.unrefAck = true engeli kaldirir, false geri getirir', async () => {
+            let gates
+            scope = effectScope()
+            scope.run(() => {
+                gates = reactive(useStockEngineGates({ engine: ref(pancakeEngine), quote: unrefQuote(), account: ref({ address: '0xAbCdEf0000000000000000000000000000000001' }) }))
+            })
+            await settle()
+            expect(gates.unrefAckKey).toBe(UNREF_KEY)
+            expect(gates.unrefAck).toBe(false)
+            expect(gates.extraBlock).toBe('unref-ack')
+
+            gates.unrefAck = true
+            expect(gates.unrefAck).toBe(true)
+            expect(gates.extraBlock).toBeNull()
+
+            gates.unrefAck = false
+            expect(gates.unrefAck).toBe(false)
+            expect(gates.extraBlock).toBe('unref-ack')
+        })
+
+        it('sira: ucret kapilari, sonra unref-ack, sonra price-impact', async () => {
+            let release
+            reply = () => new Promise((r) => { release = () => r({ ...ATS_OK }) })
+            const quote = unrefQuote({ priceImpact: { pct: 7.5, high: true, unmeasured: false } })
+            const { api } = setup({ quote })
+            await settle()
+            expect(api.extraBlock.value).toBe('ats-loading') // ucret kapisi unref-ack'tan once
+            release()
+            await settle()
+            expect(api.extraBlock.value).toBe('unref-ack') // onaysiz: unref-ack fiyat etkisinden once
+            api.unrefAck.value = true
+            expect(api.extraBlock.value).toBe('price-impact')
+            api.acknowledged.value = true
+            expect(api.extraBlock.value).toBeNull()
+        })
+
+        it('ucret kapisi (ats-insufficient) unref-ack onayindan bagimsiz once gelir', async () => {
+            reply = async () => ({ ...ATS_OK, atsBalance: 0.5 })
+            const { api } = setup({ quote: unrefQuote() })
+            await settle()
+            expect(api.extraBlock.value).toBe('ats-insufficient')
+            api.unrefAck.value = true
+            expect(api.extraBlock.value).toBe('ats-insufficient')
+        })
+
+        it('onay yalniz literal true ile verilir; baska degerler onay degil, silme sayilir', async () => {
+            const { api } = setup({ quote: unrefQuote() })
+            await settle()
+            for (const v of ['yes', 1, 'true', {}, undefined, null]) {
+                api.unrefAck.value = v
+                expect(api.unrefAck.value, String(v)).toBe(false)
+            }
+            api.unrefAck.value = true
+            expect(api.unrefAck.value).toBe(true)
+            api.unrefAck.value = 1
+            expect(api.unrefAck.value).toBe(false)
+        })
+    })
+
+    describe('yenilemede-kalir', () => {
+        it('teklif yenilenince (loading, sonra ayni istekle yeni sonuc) onay kalir; acknowledged ayrica sifirlanir', async () => {
+            const quote = unrefQuote()
+            const { api } = setup({ quote })
+            await settle()
+            api.unrefAck.value = true
+            api.acknowledged.value = true
+            expect(api.unrefAck.value).toBe(true)
+
+            quote.state = 'loading'
+            quote.result = null
+            await settle()
+            expect(api.unref.value).toBeNull()
+            expect(api.unrefAckKey.value).toBeNull()
+            expect(api.unrefAck.value).toBe(false) // sonuc yokken anahtar yok: onay okunmaz, ama silinmez
+
+            quote.quoteId = 'ps_2'
+            quote.result = { success: true, request: { ...REQUEST }, display: { priceImpact: { pct: 0.3, high: false, unmeasured: false }, unref: unrefDisplay() } }
+            quote.state = 'ready'
+            await settle()
+            expect(api.unrefAckKey.value).toBe(UNREF_KEY)
+            expect(api.unrefAck.value).toBe(true) // onay yenilemede silinmedi
+            expect(api.acknowledged.value).toBe(false) // fiyat etkisi onayi quoteId ile dustu: iki durum ayri
+            expect(api.extraBlock.value).toBeNull()
+        })
+
+        it('ard arda uc yenileme: onay her seferinde kalir', async () => {
+            const quote = unrefQuote()
+            const { api } = setup({ quote })
+            await settle()
+            api.unrefAck.value = true
+            for (const id of ['ps_2', 'ps_3', 'ps_4']) {
+                await requote(quote, { quoteId: id })
+                expect(api.unrefAck.value, id).toBe(true)
+            }
+        })
+
+        it('yenilenen teklifin unref blogu degisse de (piyasa fiyati, uyari) onay kalir', async () => {
+            const quote = unrefQuote()
+            const { api } = setup({ quote })
+            await settle()
+            api.unrefAck.value = true
+            await requote(quote, { quoteId: 'ps_2', unref: unrefDisplay({ market: { usd: 15.5, updatedAt: 1795362000 }, devBps: 80 }) })
+            expect(api.unref.value.devBps).toBe(80)
+            expect(api.unrefAck.value).toBe(true)
+        })
+    })
+
+    describe('anahtar-basina', () => {
+        it('baska yon icin onay gecmez; aninda anahtar yonu izler, ilk onay yerinde durur', async () => {
+            const quote = unrefQuote()
+            const { api } = setup({ quote })
+            await settle()
+            api.unrefAck.value = true
+
+            await requote(quote, { quoteId: 'ps_2', request: { side: 'sell' }, unref: unrefDisplay({ side: 'sell' }) })
+            expect(api.unrefAckKey.value).toBe('56:0x0000000000000000000000000000000000000abc:sell')
+            expect(api.unrefAck.value).toBe(false)
+            expect(api.extraBlock.value).toBe('unref-ack')
+
+            api.unrefAck.value = true
+            expect(api.unrefAck.value).toBe(true)
+            await requote(quote, { quoteId: 'ps_3' })
+            expect(api.unrefAckKey.value).toBe(UNREF_KEY)
+            expect(api.unrefAck.value).toBe(true) // alim onayi hala duruyor
+        })
+
+        it('baska hisse adresi icin onay gecmez', async () => {
+            const quote = unrefQuote()
+            const { api } = setup({ quote })
+            await settle()
+            api.unrefAck.value = true
+
+            const other = '0x0000000000000000000000000000000000000def'
+            await requote(quote, { quoteId: 'ps_2', request: { stockAddress: other, outTokenAddress: other } })
+            expect(api.unrefAckKey.value).toBe(`56:${other}:buy`)
+            expect(api.unrefAck.value).toBe(false)
+            expect(api.extraBlock.value).toBe('unref-ack')
+        })
+
+        it('baska zincir icin onay gecmez', async () => {
+            const quote = unrefQuote()
+            const { api } = setup({ quote })
+            await settle()
+            api.unrefAck.value = true
+
+            await requote(quote, { quoteId: 'ps_2', request: { chainId: 8453 } })
+            expect(api.unrefAckKey.value).toBe('8453:0x0000000000000000000000000000000000000abc:buy')
+            expect(api.unrefAck.value).toBe(false)
+        })
+
+        it('hisse adresinin buyuk/kucuk harfi ayni anahtardir', async () => {
+            const quote = unrefQuote({ request: { stockAddress: '0x0000000000000000000000000000000000000ABC' } })
+            const { api } = setup({ quote })
+            await settle()
+            expect(api.unrefAckKey.value).toBe(UNREF_KEY)
+        })
+
+        it('stockAddress eksikse anahtar null: onay verilemez ve engel kalir', async () => {
+            const quote = unrefQuote({ request: { stockAddress: undefined } })
+            const { api } = setup({ quote })
+            await settle()
+            expect(api.unrefAckKey.value).toBeNull()
+            expect(api.unrefAck.value).toBe(false)
+            expect(api.extraBlock.value).toBe('unref-ack')
+
+            api.unrefAck.value = true // etkisiz
+            expect(api.unrefAck.value).toBe(false)
+            expect(api.extraBlock.value).toBe('unref-ack')
+
+            // etkisiz yazma sonradan gecerli bir anahtara sizmaz
+            await requote(quote, { quoteId: 'ps_2' })
+            expect(api.unrefAckKey.value).toBe(UNREF_KEY)
+            expect(api.unrefAck.value).toBe(false)
+        })
+    })
+
+    describe('display.unref bicimi', () => {
+        it('undefined, null, dize ve dizi: referanssiz sayilmaz (unref null, mevcut davranis)', async () => {
+            for (const bad of [undefined, null, 'x', []]) {
+                sent = []
+                const { api } = setup({ quote: unrefQuote({ unref: bad }) })
+                await settle()
+                expect(api.unref.value, String(bad)).toBeNull()
+                expect(api.unrefAckKey.value, String(bad)).toBeNull()
+                expect(api.unrefAck.value, String(bad)).toBe(false)
+                expect(api.extraBlock.value, String(bad)).toBeNull()
+                scope.stop()
+            }
+        })
+
+        it('sayi ve boolean da duz nesne degil: referanssiz sayilmaz', async () => {
+            for (const bad of [0, 42, true]) {
+                const { api } = setup({ quote: unrefQuote({ unref: bad }) })
+                await settle()
+                expect(api.unref.value, String(bad)).toBeNull()
+                expect(api.extraBlock.value, String(bad)).toBeNull()
+                scope.stop()
+            }
+        })
+
+        it('referansli teklifte (display.unref yok) mevcut kapilar aynen calisir: fiyat etkisi onayi', async () => {
+            const quote = unrefQuote({ unref: undefined, priceImpact: { pct: 7.5, high: true, unmeasured: false } })
+            const { api } = setup({ quote })
+            await settle()
+            expect(api.extraBlock.value).toBe('price-impact')
+            api.acknowledged.value = true
+            expect(api.extraBlock.value).toBeNull()
+        })
+
+        it('bos nesne {} bile referanssiz sayilir ve onay ister (kapali-basarisiz)', async () => {
+            const { api } = setup({ quote: unrefQuote({ unref: {} }) })
+            await settle()
+            expect(api.unref.value).toEqual({})
+            expect(api.extraBlock.value).toBe('unref-ack')
+            api.unrefAck.value = true
+            expect(api.extraBlock.value).toBeNull()
+        })
+
+        it('teklif hazir degilken unref yok (sonuc dursa bile)', async () => {
+            const quote = unrefQuote()
+            const { api } = setup({ quote })
+            await settle()
+            expect(api.unref.value).not.toBeNull()
+            quote.state = 'loading'
+            await settle()
+            expect(api.unref.value).toBeNull()
+            expect(api.unrefAckKey.value).toBeNull()
+            expect(api.extraBlock.value).toBeNull()
+        })
+    })
+
+    describe('LCX motoru', () => {
+        it('referanssiz LCX teklifi ATS ucretinden sonra onay ister; anahtar teklifin cozulmus isteginden', async () => {
+            const quote = lcxQuote()
+            quote.result.display.unref = unrefDisplay()
+            const { api } = setup({ engine: lcxEngine, quote })
+            await settle()
+            expect(api.atsQuoted.value).not.toBeNull()
+            expect(api.unrefAckKey.value).toBe(`8453:${TSLAC.toLowerCase()}:buy`)
+            expect(api.extraBlock.value).toBe('unref-ack')
+            api.unrefAck.value = true
+            expect(api.extraBlock.value).toBeNull()
+        })
+    })
+
+    describe('kaynak kilidi', () => {
+        it('motor kimligine bakilmaz, dize sabiti yok, usesAts === true duruyor, onay anahtari unrefAckValue ile kurulur', () => {
+            const kaynak = yorumsuz(readFileSync(fileURLToPath(new URL('./useStockEngineGates.js', import.meta.url)), 'utf8'))
+            expect(kaynak).not.toMatch(/\.id\s*[!=]==?\s*['"]/)
+            expect(kaynak).not.toMatch(/['"](?:pancake|cow|lcx)['"]/)
+            expect(kaynak).toMatch(/usesAts\s*===\s*true/)
+            expect(kaynak).toMatch(/unrefAckValue\s*\(/)
+        })
+    })
+})
+
 describe('useStockEngineGates -- kaynak taramasi (Gorev 8)', () => {
     it('motor kimligine (engine.id === ...) bakilmaz; usesAts alanina bakilir', () => {
         const kaynak = yorumsuz(readFileSync(fileURLToPath(new URL('./useStockEngineGates.js', import.meta.url)), 'utf8'))

@@ -1413,6 +1413,7 @@
       "retry": "重试",
       "atsBlocked": "无法支付ATS费用",
       "confirmImpact": "确认价格影响",
+      "confirmUnref": "勾选方框以继续",
       "useMin": "使用最小值",
       "useBalance": "使用全部余额"
     },
@@ -1539,12 +1540,19 @@
       "SWAP_REVERTED": "交易未在链上执行（价格可能已变动），请重试。可能已收取网络费用。",
       "CHAIN_UNSUPPORTED": "不支持此操作",
       "REF_PRICE_OFF": "价格比参考价格差了超过 1%。请尝试较小的金额，或稍后再试。",
+      "REF_PRICE_OFF_CLOSED": "目前休市。价格按最近一次收盘价衡量，现在偏离超过 1%。请在开市后再试。",
       "NO_REFERENCE_PRICE": "目前这只股票没有参考价格，因此交易已暂停。",
       "INSUFFICIENT_LIQUIDITY": "该金额的流动性不足。",
       "RWA_EXCLUDED": "这只股票目前无法交易。",
       "ISSUER_MISMATCH": "股票信息不匹配，出于安全考虑已停止交易。",
       "LCX_UNAVAILABLE": "股票交易暂时不可用。请稍后再试。",
-      "LCX_TX_REJECTED": "交易未通过安全检查，未发送。"
+      "LCX_TX_REJECTED": "交易未通过安全检查，未发送。",
+      "SLIPPAGE_LIMIT": "滑点容忍度超过 20%。该股票的交易滑点最高为 20%；请在兑换设置中调低。",
+      "UNREF_CAP": "该金额超出这只股票的单笔交易上限。请尝试较小的金额。",
+      "UNREF_PRICE_OFF": "资金池价格与市场价格目前不一致。请尝试较小的金额，或稍后再试。",
+      "UNREF_COST": "这笔交易的总成本过高。请尝试较小的金额。",
+      "UNREF_BUY_PAUSED": "这只股票的买入目前已暂停。卖出仍可正常使用。",
+      "UNREF_ACK": "请先阅读并确认该提示。"
     }
   },
   "atsSale": {
@@ -1601,6 +1609,7 @@
     "unsupportedChainDesc": "此网络上无法使用兑换功能。请切换到受支持的网络后继续。",
     "quoteFailed": "无法获取报价",
     "quoteFailedDesc": "报价请求失败。请检查网络连接后重试。",
+    "poweredByLcx": "由 LCX DEX 提供支持",
     "lcx": {
       "belowTolerance": "该兑换当前偏离公允价格较多。请尝试较小的金额。",
       "offPeg": "你将收到的币种当前明显偏离 1 美元，兑换已停止。",
@@ -2152,6 +2161,19 @@
     "label": "网络选择",
     "single": "网络：{network}"
   },
+  "stockUnref": {
+    "badge": "无参考价格",
+    "sellOnly": "仅可卖出",
+    "body": "这只股票没有独立的参考价格。钱包只会将每个报价与代币自身的市场价格（CoinGecko）进行比较，并将每笔买入限制在 {cap} 以内。如果该市场偏离了股票的真实价格，例如在周末，钱包无法察觉。",
+    "bodySell": "这只股票没有独立的参考价格。钱包只会将每个报价与代币自身的市场价格（CoinGecko）进行比较。卖出不会被阻止；当价格与该市场价格相差较大时，你会收到警告。如果该市场偏离了股票的真实价格，例如在周末，钱包无法察觉。",
+    "ack": "我已了解：这只股票没有独立的参考价格。",
+    "marketPrice": "市场价格（CoinGecko）",
+    "marketGap": "与市场价格的差距：{pct}",
+    "warn": {
+      "price": "此价格与市场价格相差较大，或成本较高。你仍然可以卖出；请先核对金额。",
+      "noMarket": "目前无法核对市场价格。"
+    }
+  },
   "stockIssuer": {
     "bstocks": "bStocks",
     "xstocks": "xStocks",
@@ -2193,12 +2215,14 @@
         "how": {
           "bstocks": "即时买卖",
           "xstocks": "你下单后，撮合成功时完成。最长30分钟",
-          "lcx": "在 LCX Liberty DEX 上交易。每个价格都会与 Chainlink 参考价核对（最多差 1%）。"
+          "lcx": "在 LCX Liberty DEX 上交易。每个价格都会与 Chainlink 参考价核对（最多差 1%）。",
+          "lcxUnref": "在 LCX Liberty DEX 上交易。这只股票没有 Chainlink 参考价格。每个报价都会与代币的市场价格（CoinGecko）比较。每笔买入都有限额。"
         },
         "closed": {
           "bstocks": "全天开放。价格可能与真实价格略有偏差",
           "xstocks": "买入关闭，卖出开放",
-          "lcx": "美国市场休市时也可以交易；参考价为最近一次收盘价。"
+          "lcx": "美国市场休市时也可以交易；参考价为最近一次收盘价。",
+          "lcxUnref": "美国市场休市时也可以交易。但代币价格可能偏离股票的最近一次收盘价。钱包无法察觉这一点。"
         }
       },
       "networksFallback": "Ethereum、BNB Smart Chain或Arbitrum One",

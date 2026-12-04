@@ -7,11 +7,15 @@
 //     Ucret yalniz GECERLI TEKLIFE aittir: teklif kimligi degisince eski ucret SAYILMAZ (`loadedFor`).
 //  2) Fiyat etkisi onayi (> %5): onay kutusu her yeni teklifte duser; olculemeyen etki (N/A) kilitlemez.
 //
-// Ekran kapiyi `extraBlock` ile okur: null = ek engel yok. Sira: ucret kapilari, sonra fiyat etkisi onayi.
+//  3) Referanssiz hisse onayi (spec 5.4): teklifin `display.unref` blogu varken kullanici uyariyi onaylamadan islem acilmaz; onay
+//     chain:hisse:yon anahtarlidir ve teklif yenilenince silinmez.
+//
+// Ekran kapiyi `extraBlock` ile okur: null = ek engel yok. Sira: ucret kapilari, 'unref-ack', sonra fiyat etkisi onayi.
 // Hesap yoktur: sayilar `useAtsOpFee` ve motorun `display`inden gelir.
 import { computed, reactive, ref, watch } from 'vue'
 import { useAtsOpFee } from './useAtsOpFee'
 import { priceImpactBlocked } from '../utils/stocks/engines/pancakeQuote'
+import { unrefAckValue } from '../utils/lcx/unrefGuard'
 
 /**
  * @param {{ engine: import('vue').Ref<object|null>, quote: object, account?: import('vue').Ref<object|null> }} opts
@@ -88,7 +92,33 @@ export function useStockEngineGates({ engine, quote, account = ref(null) } = {})
   const priceImpactUnmeasured = computed(() => gated.value && impact.value?.unmeasured === true)
   const impactBlock = computed(() => (priceImpactHigh.value && priceImpactBlocked(impact.value, acknowledged.value).blocked ? 'price-impact' : null))
 
-  const extraBlock = computed(() => atsBlock.value ?? impactBlock.value)
+  // Referanssiz hisse onayi (spec 5.4): hazir teklifte `display.unref` DUZ NESNE ise teklif referanssizdir; dize, sayi, dizi ya da null
+  // referanssiz sayilmaz, ama `{}` bile sayilir (kapali-basarisiz: onay istenir). Onay `chain:hisse:yon` anahtarlidir ve `acknowledged`dan AYRI tutulur: o her `quoteId`'de
+  // duser, bu teklif yenilenince KALIR (yenileme loading araya girse de ayni anahtar yeniden belirir). Baska hisse / yon / zincir
+  // icin verilen onay gecmez. Anahtar kurulamazsa (istek eksik/bozuk) onay yazilamaz ve okunamaz: engel kalir.
+  const unref = computed(() => {
+    if (quote.state !== 'ready') return null
+    const raw = quote.result?.display?.unref
+    return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : null
+  })
+  const unrefAckKey = computed(() => {
+    if (unref.value === null) return null
+    const request = quote.result?.request
+    return unrefAckValue({ chainId: request?.chainId, stockAddress: request?.stockAddress, side: request?.side })
+  })
+  const unrefAcks = reactive(new Set())
+  const unrefAck = computed({
+    get: () => unrefAckKey.value !== null && unrefAcks.has(unrefAckKey.value),
+    set: (v) => {
+      const key = unrefAckKey.value
+      if (key === null) return
+      if (v === true) unrefAcks.add(key)
+      else unrefAcks.delete(key)
+    },
+  })
+  const unrefBlock = computed(() => (unref.value !== null && !unrefAck.value ? 'unref-ack' : null))
+
+  const extraBlock = computed(() => atsBlock.value ?? unrefBlock.value ?? impactBlock.value)
 
   // ATS kurulumu (src-allowance/balance adimlari): ayni yukle calisir, sonra ucret tazelenir.
   async function startOnboarding() {
@@ -100,5 +130,5 @@ export function useStockEngineGates({ engine, quote, account = ref(null) } = {})
     return ok
   }
 
-  return { ats, atsQuoted, atsBlock, atsBlocked, extraBlock, acknowledged, priceImpactHigh, priceImpactUnmeasured, startOnboarding }
+  return { ats, atsQuoted, atsBlock, atsBlocked, extraBlock, acknowledged, priceImpactHigh, priceImpactUnmeasured, unref, unrefAckKey, unrefAck, startOnboarding }
 }

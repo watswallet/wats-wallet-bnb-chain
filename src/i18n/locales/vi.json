@@ -1413,6 +1413,7 @@
       "retry": "Thử lại",
       "atsBlocked": "Không đủ ATS để trả phí",
       "confirmImpact": "Xác nhận tác động giá",
+      "confirmUnref": "Đánh dấu ô để tiếp tục",
       "useMin": "Dùng mức tối thiểu",
       "useBalance": "Dùng toàn bộ số dư"
     },
@@ -1539,12 +1540,19 @@
       "SWAP_REVERTED": "Giao dịch không được thực hiện trên chuỗi (giá có thể đã thay đổi), hãy thử lại. Có thể đã bị tính phí mạng.",
       "CHAIN_UNSUPPORTED": "Thao tác này không được hỗ trợ",
       "REF_PRICE_OFF": "Giá kém hơn giá tham chiếu hơn 1%. Hãy thử số lượng nhỏ hơn hoặc thử lại sau.",
+      "REF_PRICE_OFF_CLOSED": "Thị trường đang đóng cửa. Giá được đối chiếu với giá đóng cửa gần nhất và hiện lệch hơn 1%. Hãy thử lại khi thị trường mở cửa.",
       "NO_REFERENCE_PRICE": "Hiện chưa có giá tham chiếu cho cổ phiếu này nên giao dịch đã tạm dừng.",
       "INSUFFICIENT_LIQUIDITY": "Không đủ thanh khoản cho số lượng này.",
       "RWA_EXCLUDED": "Cổ phiếu này hiện không thể giao dịch.",
       "ISSUER_MISMATCH": "Thông tin cổ phiếu không khớp nên giao dịch đã bị dừng để đảm bảo an toàn.",
       "LCX_UNAVAILABLE": "Giao dịch cổ phiếu tạm thời không khả dụng. Hãy thử lại sau.",
-      "LCX_TX_REJECTED": "Giao dịch không vượt qua kiểm tra an toàn và đã không được gửi đi."
+      "LCX_TX_REJECTED": "Giao dịch không vượt qua kiểm tra an toàn và đã không được gửi đi.",
+      "SLIPPAGE_LIMIT": "Mức trượt giá cho phép vượt quá 20%. Cổ phiếu này chỉ giao dịch với mức trượt giá tối đa 20%; hãy giảm trong phần cài đặt hoán đổi.",
+      "UNREF_CAP": "Số lượng này vượt giới hạn mỗi giao dịch của cổ phiếu này. Hãy thử số lượng nhỏ hơn.",
+      "UNREF_PRICE_OFF": "Giá trong pool và giá thị trường hiện không khớp nhau. Hãy thử số lượng nhỏ hơn hoặc thử lại sau.",
+      "UNREF_COST": "Tổng chi phí của giao dịch này quá cao. Hãy thử số lượng nhỏ hơn.",
+      "UNREF_BUY_PAUSED": "Việc mua cổ phiếu này hiện đang tạm dừng. Bán vẫn hoạt động.",
+      "UNREF_ACK": "Hãy đọc và chấp nhận thông báo trước."
     }
   },
   "atsSale": {
@@ -1601,6 +1609,7 @@
     "unsupportedChainDesc": "Mạng này không hỗ trợ hoán đổi. Hãy chuyển sang mạng được hỗ trợ để tiếp tục.",
     "quoteFailed": "Không lấy được báo giá",
     "quoteFailedDesc": "Yêu cầu báo giá thất bại. Hãy kiểm tra kết nối và thử lại.",
+    "poweredByLcx": "Được cung cấp bởi LCX DEX",
     "lcx": {
       "belowTolerance": "Giao dịch hoán đổi này hiện đang lệch xa so với giá hợp lý. Hãy thử số lượng nhỏ hơn.",
       "offPeg": "Đồng coin bạn sẽ nhận hiện đang lệch rõ rệt so với 1 đô la; giao dịch hoán đổi đã bị dừng.",
@@ -2152,6 +2161,19 @@
     "label": "Chọn mạng",
     "single": "Mạng: {network}"
   },
+  "stockUnref": {
+    "badge": "Không có giá tham chiếu",
+    "sellOnly": "Chỉ bán",
+    "body": "Cổ phiếu này không có giá tham chiếu độc lập. Ví chỉ so sánh mỗi báo giá với giá thị trường riêng của token (CoinGecko) và giới hạn mỗi lần mua ở mức {cap}. Nếu thị trường đó đã lệch khỏi giá cổ phiếu thật, ví dụ vào cuối tuần, ví sẽ không thể nhận ra điều đó.",
+    "bodySell": "Cổ phiếu này không có giá tham chiếu độc lập. Ví chỉ so sánh mỗi báo giá với giá thị trường riêng của token (CoinGecko). Việc bán không bị chặn; bạn sẽ được cảnh báo khi giá lệch xa giá thị trường đó. Nếu thị trường đó đã lệch khỏi giá cổ phiếu thật, ví dụ vào cuối tuần, ví sẽ không thể nhận ra điều đó.",
+    "ack": "Tôi hiểu: cổ phiếu này không có giá tham chiếu độc lập.",
+    "marketPrice": "Giá thị trường (CoinGecko)",
+    "marketGap": "Chênh lệch so với giá thị trường: {pct}",
+    "warn": {
+      "price": "Giá này lệch xa giá thị trường hoặc tốn nhiều chi phí. Bạn vẫn có thể bán; hãy kiểm tra số lượng trước.",
+      "noMarket": "Hiện chưa thể kiểm tra giá thị trường."
+    }
+  },
   "stockIssuer": {
     "bstocks": "bStocks",
     "xstocks": "xStocks",
@@ -2193,12 +2215,14 @@
         "how": {
           "bstocks": "Mua và bán ngay lập tức",
           "xstocks": "Bạn đặt lệnh và lệnh hoàn tất khi được khớp. Tối đa 30 phút",
-          "lcx": "Giao dịch trên LCX Liberty DEX. Mỗi mức giá đều được đối chiếu với giá tham chiếu của Chainlink (kém hơn tối đa 1%)."
+          "lcx": "Giao dịch trên LCX Liberty DEX. Mỗi mức giá đều được đối chiếu với giá tham chiếu của Chainlink (kém hơn tối đa 1%).",
+          "lcxUnref": "Giao dịch trên LCX Liberty DEX. Cổ phiếu này không có giá tham chiếu của Chainlink. Mỗi báo giá được đối chiếu với giá thị trường của token (CoinGecko). Mỗi lần mua đều có giới hạn."
         },
         "closed": {
           "bstocks": "Mở 24/7. Giá có thể lệch một chút so với giá thực",
           "xstocks": "Mua đang đóng, bán vẫn mở",
-          "lcx": "Bạn có thể giao dịch khi thị trường Mỹ đóng cửa; giá tham chiếu là giá đóng cửa gần nhất."
+          "lcx": "Bạn có thể giao dịch khi thị trường Mỹ đóng cửa; giá tham chiếu là giá đóng cửa gần nhất.",
+          "lcxUnref": "Bạn có thể giao dịch khi thị trường Mỹ đóng cửa. Nhưng giá của token có thể lệch khỏi giá đóng cửa gần nhất của cổ phiếu. Ví không thể nhận ra điều đó."
         }
       },
       "networksFallback": "Ethereum, BNB Smart Chain hoặc Arbitrum One",

@@ -274,6 +274,28 @@ describe('mergeGroupRows (TK5)', () => {
     expect(merged[0].options).toEqual([eksik])
     expect(merged[0].key).not.toBe(merged[1].key)
   })
+
+  // Final inceleme cli-catalog-engine-4: dayanagi olmayan satir ADRESIYLE anahtarlanir (sembolle degil): sembolu baska bir sirketin
+  // dayanagina esit olsa da ya da iki dayanaksiz satir ayni sembolu tasisa da birlesmez. Gorunen ticker sembol kalir.
+  it('underlying null + sembolu NVDA olan satir NVDA sirketine KATILMAZ: kendi satiri, anahtari adresten, ticker sembol', () => {
+    const odd = { ...bRow('TSLA'), symbol: 'NVDA', underlying: null, address: `0x${'Ab'.repeat(20)}` }
+    const merged = mergeGroupRows(bsc, [bRow('NVDA'), odd])
+    expect(merged).toHaveLength(2)
+    expect(merged[0].options).toEqual([bRow('NVDA')])
+    expect(merged[0].key).toBe(`${bsc}:NVDA`)
+    expect(merged[1].options).toEqual([odd])
+    expect(merged[1].key).toBe(`${bsc}:@0x${'ab'.repeat(20)}`)
+    expect(merged[1].ticker).toBe('NVDA')
+  })
+
+  it('ayni sembollu iki dayanaksiz satir iki ayri giris (anahtarlar adres basina)', () => {
+    const a = { ...bRow('TSLA'), symbol: 'XYZ', underlying: null, address: `0x${'c1'.repeat(20)}` }
+    const b = { ...bRow('TSLA'), symbol: 'XYZ', underlying: null, address: `0x${'c2'.repeat(20)}` }
+    const merged = mergeGroupRows(bsc, [a, b])
+    expect(merged.map((c) => c.options)).toEqual([[a], [b]])
+    expect(merged.map((c) => c.key)).toEqual([`${bsc}:@0x${'c1'.repeat(20)}`, `${bsc}:@0x${'c2'.repeat(20)}`])
+    expect(merged.map((c) => c.ticker)).toEqual(['XYZ', 'XYZ'])
+  })
 })
 
 describe('pickRepresentative (TK6)', () => {

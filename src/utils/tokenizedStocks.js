@@ -34,6 +34,8 @@ import { BSTOCKS, BSTOCKS_CHAIN_ID } from '../data/bStocks'
 import { XSTOCKS, XSTOCKS_CHAIN_IDS, XSTOCKS_PLATFORM_BY_CHAIN, XSTOCK_FAMILY_ID } from '../data/xStocks'
 import { RETIRED_XSTOCKS } from '../data/xStocksRetired'
 import { RETIRED_BSTOCKS } from '../data/bStocksRetired'
+import { normalizeUnrefConfig } from './lcx/unrefConfig.js'
+import { lcxStockLogo } from './lcx/stockLogos.js'
 
 // ADRES YAZIMI (main senkron B-F1): arama anahtari tam dize esitligiydi; `0x` on eki olmayan 40 onaltili hane (ethers.getAddress ve
 // Contract bunu ayni adres sayar) ya da kenarinda bosluk bulunan adres hisse taninmaz, ilk alim kapisi (K36) acik gecerdi.
@@ -161,31 +163,89 @@ function marketStatusFresh(opts) {
   return age <= MARKET_STATUS_MAX_AGE_MS && age >= -MARKET_STATUS_FUTURE_SKEW_MS
 }
 
-// Sunucu satirini (GET /lcx/stocks `rows[]`) katalog satiri bicimine cevirir; gecersizse null. `marketOpen`: us_equities satirinda
-// sunucunun usEquitiesOpen degeri (yalniz tam true acik) -- `opts.asOf` verilmisse yalniz taze ise (bkz. marketStatusFresh), yoksa null;
-// always satirinda null (rozet gosterilmez). Zincir, eklentinin LCX aglariyla (CHAIN_ORDER) sinirlidir: baska zincirin satiri ne
-// gosterilebilir ne islenebilir.
-export function toLcxStockRow(raw, opts) {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+// Referanssiz satirin gorunen fiyati (marketUsd, CoinGecko) damgasi bu kadar eskiyse ya da bu kadar ileride ise gosterilmez (null: cizgi).
+// Sinirlar rozet bayatligiyla ayni (MARKET_STATUS_MAX_AGE_MS / MARKET_STATUS_FUTURE_SKEW_MS); kontrol setLcxStockRows ANINDA yapilir.
+// Ham `priceUsd` HEP yok sayilir (sunucuda null; bozuk bir govde onu doldursa da gosterilmez, referanssiz fiyat yalniz marketUsd'dir).
+function unreferencedPrice(raw, opts) {
+  const { marketUsd, marketUpdatedAt } = raw
+  if (typeof marketUsd !== 'number' || !Number.isFinite(marketUsd) || marketUsd <= 0) return { priceUsd: null, priceUpdatedAt: null }
+  if (typeof marketUpdatedAt !== 'number' || !Number.isFinite(marketUpdatedAt) || marketUpdatedAt <= 0) return { priceUsd: null, priceUpdatedAt: null }
+  // Sunucu damgayi saniye verir; milisaniye gelirse de ayni kural isler. priceUpdatedAt referansli satir gibi unix SANIYE kalir
+  // (milisaniye damgasi tam saniyeye asagi yuvarlanir).
+  const inSeconds = marketUpdatedAt < 1e12
+  const stampMs = inSeconds ? marketUpdatedAt * 1000 : marketUpdatedAt
+  const now = Number.isFinite(opts?.now) ? opts.now : Date.now()
+  const age = now - stampMs
+  if (age > MARKET_STATUS_MAX_AGE_MS || age < -MARKET_STATUS_FUTURE_SKEW_MS) return { priceUsd: null, priceUpdatedAt: null }
+  return { priceUsd: marketUsd, priceUpdatedAt: inSeconds ? marketUpdatedAt : Math.floor(marketUpdatedAt / 1000) }
+}
+
+// Iki kurucunun (referansli ve referanssiz) ORTAK kimlik dogrulamasi: satis yolunun adres / ondalik / ihracci kontrolu tek yerde durur,
+// iki kopya birbirinden sapmaz. Zorunlu alan (issuer, chainId, address, symbol, decimals) bozuksa null; yoksa
+// { issuer, chainId, symbol, name, address, decimals } (anahtar sirasi satirinki; `name` bos / dize degilse sembole duser).
+function lcxIdentity(raw) {
   const issuer = normalizeLcxIssuer(raw.issuer)
   if (issuer === null || STATIC_ISSUER_IDS.includes(issuer)) return null
-  const { chainId, address, symbol, name, decimals, underlying, priceUsd, priceUpdatedAt, marketHours } = raw
+  const { chainId, address, symbol, name, decimals } = raw
   if (!Number.isInteger(chainId) || !CHAIN_ORDER.includes(chainId)) return null
   if (typeof address !== 'string' || !LCX_ADDRESS_RE.test(address)) return null
   if (typeof symbol !== 'string' || symbol === '') return null
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) return null
+  return { issuer, chainId, symbol, name: typeof name === 'string' && name !== '' ? name : symbol, address, decimals }
+}
+
+// Piyasa rozeti: yalniz us_equities satirinda ve taze asOf ile sunucunun usEquitiesOpen degeri (yalniz tam true acik); aksi halde null.
+const lcxMarketOpen = (marketHours, opts) => (marketHours === 'us_equities' && marketStatusFresh(opts) ? opts?.usEquitiesOpen === true : null)
+
+// REFERANSSIZ satir (`referenced === false`, KATI): LCX bu tokene fiyat kaynagi secmemis; satir yalniz satmak ve (sunucu modu `full` ise)
+// bizim kendi korumamizla almak icindir. Satis icin gerekenler (zincir, adres, sembol, ondalik, ihracci) ZORUNLU: bozuksa satir duser.
+// `underlying` ya da `marketHours` gecersizse satir DUSMEZ, `mode` 'sell_only'ye iner (LCX'in gelecekteki bir veri degisimi, tutulan tokenin
+// satis ekranini silmesin); dayanagi olmayan satir sirket grubuna katilmaz. `mode` 'full' | 'sell_only' disinda ise satir duser.
+// Referansli satirin 16 anahtari AYNEN; ustune referenced, mode ve priceSource ('market') eklenir.
+function toUnreferencedRow(raw, opts) {
+  const id = lcxIdentity(raw)
+  if (id === null) return null
+  const { underlying, marketHours, mode } = raw
+  if (mode !== 'full' && mode !== 'sell_only') return null
+  const underlyingOk = typeof underlying === 'string' && LCX_UNDERLYING_RE.test(underlying)
+  const hoursOk = LCX_MARKET_HOURS.includes(marketHours)
+  const { priceUsd, priceUpdatedAt } = unreferencedPrice(raw, opts)
+  return Object.freeze({
+    ...id,
+    coingeckoId: null,
+    image: lcxStockLogo(id.chainId, id.address),
+    isin: null,
+    scaled: false,
+    underlying: underlyingOk ? underlying : null,
+    source: 'lcx',
+    priceUsd,
+    priceUpdatedAt,
+    marketHours: hoursOk ? marketHours : null,
+    marketOpen: lcxMarketOpen(marketHours, opts),
+    referenced: false,
+    mode: underlyingOk && hoursOk ? mode : 'sell_only',
+    priceSource: 'market',
+  })
+}
+
+// Sunucu satirini (GET /lcx/stocks `rows[]`) katalog satiri bicimine cevirir; gecersizse null. `marketOpen`: us_equities satirinda
+// sunucunun usEquitiesOpen degeri (yalniz tam true acik) -- `opts.asOf` verilmisse yalniz taze ise (bkz. marketStatusFresh), yoksa null;
+// always satirinda null (rozet gosterilmez). Zincir, eklentinin LCX aglariyla (CHAIN_ORDER) sinirlidir: baska zincirin satiri ne
+// gosterilebilir ne islenebilir. `raw.referenced === false` (kati) satiri referanssiz dala gider (toUnreferencedRow, ayri kurucu);
+// baska her satir bugunku yoldan gecer ve 16 anahtarli bicimini korur.
+export function toLcxStockRow(raw, opts) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  if (raw.referenced === false) return toUnreferencedRow(raw, opts)
+  const id = lcxIdentity(raw)
+  if (id === null) return null
+  const { underlying, priceUsd, priceUpdatedAt, marketHours } = raw
   if (typeof underlying !== 'string' || !LCX_UNDERLYING_RE.test(underlying)) return null
   if (typeof priceUsd !== 'number' || !Number.isFinite(priceUsd) || priceUsd <= 0) return null
   if (!LCX_MARKET_HOURS.includes(marketHours)) return null
   return Object.freeze({
-    issuer,
-    chainId,
-    symbol,
-    name: typeof name === 'string' && name !== '' ? name : symbol,
-    address,
-    decimals,
-    coingeckoId: null, // LCX satiri katalog kimligi (CoinGecko, logo, ISIN) tasimaz; fiyat satirin kendi priceUsd'sidir
-    image: null,
+    ...id,
+    coingeckoId: null, // LCX satiri katalog kimligi (CoinGecko kimligi, ISIN) tasimaz; fiyat satirin kendi priceUsd'sidir
+    image: lcxStockLogo(id.chainId, id.address), // sirket logosu depodaki tablodan (utils/lcx/stockLogos.js); yoksa null
     isin: null,
     scaled: false, // uiMultiplier() / balanceOfUI() yok: balanceOf ham deger
     underlying,
@@ -193,7 +253,7 @@ export function toLcxStockRow(raw, opts) {
     priceUsd,
     priceUpdatedAt: Number.isFinite(priceUpdatedAt) ? priceUpdatedAt : null,
     marketHours,
-    marketOpen: marketHours === 'us_equities' && marketStatusFresh(opts) ? opts?.usEquitiesOpen === true : null,
+    marketOpen: lcxMarketOpen(marketHours, opts),
   })
 }
 
@@ -205,21 +265,39 @@ const isStaticCatalogAddress = (chainId, address) => BY_KEY.has(stockKey(chainId
 
 let lcxByKey = new Map()
 let lcxList = Object.freeze([])
+// Liste ayari (GET /lcx/stocks?v=2 `unreferenced`, normalizeUnrefConfig'ten gecmis): satirlarla BIRLIKTE kurulur ve silinir.
+let lcxUnref = null
 
 // Dinamik katmani sunucu satirlariyla TAMAMEN degistirir (oncekiler kalmaz). Gecersiz ve statik katalogla cakisan satirlar
 // atilir; ayni anahtar iki kez gelirse ilki kalir. Tutulan satir sayisini dondurur. Girdi degistirilmez.
+// `opts.unref` (liste ayari) gecerli degilse (yok, nesne degil, capUsd tam sayi > 0 degil) `referenced === false` ham satirlar hic
+// kurulmaz: alim tavani bilinmeyen bir liste referanssiz satir tasiyamaz. Her cagri satirlari VE ayari birlikte degistirir.
+// LOGO: tabloda logosu olmayan satir, listede ayni (bos olmayan) dayanagi tasiyan ve logosu olan ILK LCX satirinin logosunu alir
+// (bir sirketin birden cok tokeni sirketin logosunu paylasir); dayanagi olmayan satir hic eslesmez. Satirlar donmus kalir.
 export function setLcxStockRows(rawRows, opts) {
+  const unref = normalizeUnrefConfig(opts?.unref)
   const next = new Map()
   if (Array.isArray(rawRows)) {
     for (const raw of rawRows) {
+      if (unref === null && raw?.referenced === false) continue
       const row = toLcxStockRow(raw, opts)
       if (row === null || isStaticCatalogAddress(row.chainId, row.address)) continue
       const key = stockKey(row.chainId, row.address)
       if (!next.has(key)) next.set(key, row)
     }
   }
+  const logoByUnderlying = new Map()
+  for (const row of next.values()) {
+    if (row.underlying && row.image !== null && !logoByUnderlying.has(row.underlying)) logoByUnderlying.set(row.underlying, row.image)
+  }
+  for (const [key, row] of next) {
+    if (row.image === null && row.underlying && logoByUnderlying.has(row.underlying)) {
+      next.set(key, Object.freeze({ ...row, image: logoByUnderlying.get(row.underlying) }))
+    }
+  }
   lcxByKey = next
   lcxList = Object.freeze([...next.values()])
+  lcxUnref = unref
   return next.size
 }
 
@@ -232,13 +310,25 @@ export function isLcxStock(chainId, address) {
   return lcxByKey.has(stockKey(chainId, address))
 }
 
-/** YALNIZ testler: dinamik katmani bosaltir. */
+/** YALNIZ testler: dinamik katmani (satirlar ve liste ayari) bosaltir. */
 export function _resetLcxStockRows() {
   lcxByKey = new Map()
   lcxList = Object.freeze([])
+  lcxUnref = null
 }
 
-// Yalniz STATIK katalog (bStocks + xStocks): dinamik LCX satiri bunu golgelemez ve katalog kimligi (logo, coingecko_id) tasimaz.
+// Liste ayari: { mode, capUsd, sellCapUsd, maxSlippageBps } (donmus; capUsd her zaman tam sayi > 0) ya da null. Istemci yalniz
+// capUsd'yi kullanir ve YALNIZ metindeki sinir icin: istemcide on kontrol YOKTUR, tavani sunucunun reddi ve arka plan (unrefGuard.js
+// admitUnrefQuote, checkUnrefExec; teklifin guard.capUsd'si) uygular. Bos (null) alan "bilinmiyor" demektir, asla "sinir yok" degil.
+export const lcxUnrefConfig = () => lcxUnref
+
+// Satir referanssiz mi (LCX fiyat kaynagi secmemis)? Yalniz tam `referenced: false`.
+export const isUnreferencedRow = (row) => row?.referenced === false
+
+// Satir yalniz satilabilir mi? Sunucu `sell_only` demis ya da dayanak / saat bilgisi bozuk oldugu icin satir `sell_only`ye indirilmis.
+export const isSellOnlyRow = (row) => row?.mode === 'sell_only'
+
+// Yalniz STATIK katalog (bStocks + xStocks): dinamik LCX satiri bunu golgelemez ve katalog kimligi (coingecko_id) tasimaz.
 function staticEntry(chainId, address) {
   if (typeof address !== 'string' || !address) return null
   return BY_KEY.get(stockKey(chainId, address)) ?? null
@@ -353,7 +443,7 @@ function looksLikeStock({ symbol, name, backendToken }) {
   return sym.endsWith('X') && ad.includes('xstock')
 }
 
-// LCX satiri katalog kimligi (logo, coingecko_id) TASIMAZ: yalniz statik katalog adresi kimlik verir (staticEntry); LCX adresi
+// LCX satiri katalog kimligi (coingecko_id) TASIMAZ, logosu ice aktarma kimligine girmez: yalniz statik katalog adresi kimlik verir (staticEntry); LCX adresi
 // katalog disi sayilir ve sunucunun kimligi aynen gecer.
 export function stockImportIdentity({ chainId, address, symbol, name, backendToken }) {
   const gercek = staticEntry(chainId, address)

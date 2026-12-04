@@ -95,8 +95,10 @@ const GMEON = {
     decimals: 18, issuer: 'ondo', underlying: 'GME', category: 'stocks', priceUsd: 27.02536498754133, priceSource: 'Chainlink GME / USD',
     priceUpdatedAt: 1795032524, marketHours: 'always', depthUsd: 42234.2,
 }
+// TSLAC'in logo tablosundaki gorseli (data/lcxStockLogos.json, large).
+const TSLAC_LOGO = 'https://coin-images.coingecko.com/coins/images/102178285/large/tsla-200.png?1789234081'
 const depoKaydi = (rows = [TSLAC, GMEON], over = {}) => ({
-    fetchedAt: Date.now() - 30_000, asOf: Date.now() - 40_000, usEquitiesOpen: true, rows, ...over,
+    v: 2, fetchedAt: Date.now() - 30_000, asOf: Date.now() - 40_000, usEquitiesOpen: true, rows, ...over,
 })
 
 // --- Multicall3 taklidi -------------------------------------------------------------------------------------------------
@@ -355,6 +357,18 @@ describe('Home.vue (SSR) -- Hisseler: LCX gruplari (bayrak acik, normal mod)', (
         expect(networkStore().currentNetwork.chainId).toBe(1)
     })
 
+    it('ag secimi (acilir liste): LCX agi (Base) Tumu + Ethereum, BSC, Arbitrum den sonra secenek olur; kap yatay kaydirmaz', async () => {
+        const { state, html } = await renderHome()
+
+        expect(state.stockChipOptions.map((o) => o.label)).toEqual(['All', 'Ethereum', 'BNB Smart Chain', 'Arbitrum One', 'Base'])
+        expect(state.stockChipOptions.map((o) => o.value)).toEqual(['all', 1, 56, 42161, 8453])
+        expect(state.stockChipOptions[0].logo).toBeNull()
+        expect(state.stockChipOptions.slice(1).every((o) => typeof o.logo === 'string' && o.logo.length > 0)).toBe(true)
+        expect(govdeOf(html)).toContain('data-chain-select-trigger')
+        const kap = govdeOf(html).match(/<div[^>]*data-stock-chips[^>]*>/)[0]
+        expect(kap).not.toContain('overflow-x')
+    })
+
     it('coinbase icin karar yoksa (yanitta yok = kullanilamaz) LCX satiri listelenmez; statik satirlar kalir', async () => {
         const { html, state } = await renderHome({ eligibility: { bstocks: OK, xstocks: OK } })
         await bitir(state)
@@ -373,6 +387,25 @@ describe('Home.vue (SSR) -- Hisseler: LCX gruplari (bayrak acik, normal mod)', (
 
         expect(state.listedGroups.map((g) => g.chainId)).toEqual([1, 56, 42161, 8453])
         expect(etiket(state, 8453, 'TSLA')).toBe('1.0000')
+    })
+
+    // Gorev L1: LCX satirinin logosu depodaki logo tablosundan (data/lcxStockLogos.json); bStocks satirlari gibi large gorsel cizilir.
+    it('Logo: tablodaki LCX satiri sirket logosunu <img> ile cizer (large), harf yok; logosuz LCX satiri bas harf cizer', async () => {
+        const SONYC = {
+            ...TSLAC, address: '0x' + 'd5'.repeat(20), symbol: 'SONYC', name: 'Sony (Coinbase Tokenized Stocks)', underlying: 'SONY',
+        }
+        const { html } = await renderHome({ depo: depoKaydi([TSLAC, GMEON, SONYC]) })
+
+        const tsla = satirOf(html, '8453:TSLA')
+        expect(tsla, 'Base TSLA satiri cizilmedi').not.toBeNull()
+        expect(tsla).toContain(`src="${TSLAC_LOGO}"`)
+        expect(tsla).not.toContain('data-token-monogram')
+
+        const sony = satirOf(html, '8453:SONY')
+        expect(sony, 'Base SONY satiri cizilmedi').not.toBeNull()
+        expect(sony).toContain('data-token-monogram')
+        expect(sony).toMatch(/<text[^>]*>S<\/text>/)
+        expect(sony).not.toContain('coin-images.coingecko.com')
     })
 })
 
