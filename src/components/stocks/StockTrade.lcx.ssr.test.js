@@ -2,6 +2,7 @@
 // Olculen: odeme dugmeleri USDC / USDT / native (+ native logo), ATS karti `usesAts` ile, teklif `reference.usd` -> refPrice, bStocks Atlas yolu
 // ayni, INSUFFICIENT_LIQUIDITY + errorInfo.max satiri, ATS ucret teklifi LCX koduyla reddedilince ATS engel karti YOK, native MAX tam bakiye.
 // Pancake / CoW ekranlari baska dosyalarda DEGISMEDEN yesil kalir (StockTrade.bstocks / .eligibility / .stockGate / xStocks testleri).
+// Build reddiyle kapanan katmanin bandi kodun KENDI cumlesidir (errorKeyOf, K32.6).
 // 'vue' mock'u BURADA, dosyanin KENDISINDE olmak ZORUNDA (bkz. test-utils/ssrRender.js KULLANIM notu).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -331,6 +332,12 @@ describe('StockTrade.vue -- LCX ATS ucret teklifi reddi: ATS engel karti YOK, is
         ['LCX_QUOTE_MISMATCH', undefined, 'Price updated, please confirm again'],
         ['LCX_TX_MISMATCH', undefined, "wasn't sent"],
         ['LCX_REFUSED', 'no_reference_price', 'no reference price'],
+        ['LCX_UNAVAILABLE', 'impact_too_high', 'total cost of this trade is too high'],
+        ['LCX_UNAVAILABLE', 'off_reference', 'trading well below its reference price'],
+        ['LCX_UNAVAILABLE', 'pricing_unreliable', 'cannot be trusted'],
+        ['LCX_UNAVAILABLE', 'slippage_mismatch', 'could not be prepared'],
+        ['LCX_REFUSED', 'off_reference', 'trading well below its reference price'],
+        ['LCX_REFUSED', 'pricing_unreliable', 'cannot be trusted'],
     ])('%s (%s): okunur metin, ATS etiketi yok', async (code, lcxCode, parca) => {
         Object.assign(__gates.ats, { errorCode: code, lcxCode: lcxCode ?? null, decision: null })
         __gates.extraBlock = 'ats-blocked'
@@ -529,6 +536,82 @@ describe('StockTrade.vue -- baslik logosu (Gorev L1)', () => {
         const { html } = await mount({ setup: (s) => { s.failedLogo = TSLAC_LOGO } })
         expect(headerImg(html)).toBe('')
         expect(html).toContain('data-stock-logo-placeholder')
+    })
+})
+
+// K32.6: imza oncesi katmanda build reddi (StockOrderConfirm) katmani kapatir ve olayi { code } ile yayar. Ekran bandi KODUN KENDI cumlesidir (motorun
+// errorKey'i; eskiden cowErrorKey: CoW kumesinde olmayan her kod "beklenmeyen hata" bandina dusuyordu). Bant omru bugunku kural: tutar yazma, yon / odeme
+// tokeni degisimi, "en az tutar" / "bakiyeye esitle" dugmeleri, ihracci degisimi ve ana dugmeye yeniden basis siler; teklif yenilemesi silmez.
+describe('StockTrade.vue -- LCX build reddi bandi (K32.6)', () => {
+    const hazir = async () => ({ amount: '2', state: { state: 'ready', result: await lcxResult(), quoteId: 'lc_1' } })
+    const BUILD_KODLARI = [
+        'REF_PRICE_OFF', 'OFF_REFERENCE', 'NO_REFERENCE_PRICE', 'INSUFFICIENT_LIQUIDITY', 'RWA_EXCLUDED', 'ISSUER_MISMATCH', 'NO_ROUTE',
+        'UNREF_CAP', 'UNREF_PRICE_OFF', 'UNREF_COST', 'UNREF_BUY_PAUSED', 'PRICING_UNRELIABLE', 'PREPARE_REFUSED',
+    ]
+    const KAPANAN = ['QUOTE_EXPIRED', 'QUOTE_NOT_FOUND', 'QUOTE_USED', 'ACCOUNT_CHANGED', 'PERMIT_DOMAIN_MISMATCH', 'APPROVAL_REQUIRED', 'STOCK_GATE']
+    const CUMLE = {
+        PREPARE_REFUSED: 'The trade could not be prepared. Nothing was sent. Try again or change the amount.',
+        OFF_REFERENCE: 'This stock is trading well below its reference price right now, so the trade was stopped.',
+        PRICING_UNRELIABLE: 'The price of this stock cannot be trusted right now. Try again in a few minutes.',
+        UNREF_COST: 'The total cost of this trade is too high. Try a smaller amount.',
+    }
+
+    it.each(BUILD_KODLARI)('onConfirmExpired({ code: %s }): katman kapanir, bant kodun KENDI anahtari (UNKNOWN degil)', async (kod) => {
+        const { holder } = await mount(await hazir())
+        const s = holder.instance.setupState
+        s.confirmOpen = true
+        s.onConfirmExpired({ code: kod })
+        expect(s.confirmOpen).toBe(false)
+        expect(s.bannerKey).toBe(`stockTrade.error.${kod}`)
+    })
+
+    it.each(KAPANAN)('bugunku kapanma kodlari ayni anahtari verir: %s', async (kod) => {
+        const { holder } = await mount(await hazir())
+        const s = holder.instance.setupState
+        s.confirmOpen = true
+        s.onConfirmExpired({ code: kod })
+        expect(s.confirmOpen).toBe(false)
+        expect(s.bannerKey).toBe(`stockTrade.error.${kod}`)
+    })
+
+    it('kod yok (sure doldu) ve kod disi deger bugunku gibi: "Price updated" / UNKNOWN', async () => {
+        const { holder } = await mount(await hazir())
+        const s = holder.instance.setupState
+        s.onConfirmExpired({ code: null })
+        expect(s.bannerKey).toBe('stockTrade.quote.updated')
+        s.onConfirmExpired({ code: '<b>x</b>' })
+        expect(s.bannerKey).toBe('stockTrade.error.UNKNOWN')
+    })
+
+    it.each(Object.keys(CUMLE))('bant %s: kodun kendi cumlesi gorunur ("beklenmeyen hata" degil)', async (kod) => {
+        const { html } = await mount({ ...(await hazir()), setup: (s) => { s.bannerKey = `stockTrade.error.${kod}` } })
+        const bant = html.match(/<[a-z]+[^>]*data-trade-banner[^>]*>[\s\S]*?<\/div>/)?.[0] ?? ''
+        expect(plain(bant)).toContain(CUMLE[kod])
+        expect(text(html)).not.toContain('unexpected error')
+    })
+
+    it('bant omru: teklif yenilemesi (loading -> ready) silmez; tutar yazilinca ve yon degisince silinir', async () => {
+        const { holder } = await mount(await hazir())
+        const s = holder.instance.setupState
+        s.onConfirmExpired({ code: 'PREPARE_REFUSED' })
+        expect(s.bannerKey).toBe('stockTrade.error.PREPARE_REFUSED')
+        // SSR'da izleyiciler calismaz: teklif yenilemesinin bandi silmedigi kaynaktan olculur (bannerKey yalniz dokuz yerde yazilir, izleyici yok).
+        const kaynak = yorumsuz(readFileSync(resolve(HERE, 'StockTrade.vue'), 'utf8'))
+        expect((kaynak.match(/bannerKey\.value = /g) ?? []).length).toBe(9)
+        expect(kaynak).not.toMatch(/watch\([^\n]*bannerKey/)
+        s.onAmountInput({ target: { value: '3' } })
+        expect(s.bannerKey).toBeNull()
+        s.onConfirmExpired({ code: 'PREPARE_REFUSED' })
+        s.setSide('sell')
+        expect(s.bannerKey).toBeNull()
+    })
+
+    it('kaynak: onConfirmExpired bandi motorun errorKey inden kurar (errorKeyOf); cowErrorKey kalmadi; STOCK_GATE yenilemesi yerinde', () => {
+        const kaynak = yorumsuz(readFileSync(resolve(HERE, 'StockTrade.vue'), 'utf8')).replace(/\r\n/g, '\n')
+        const govde = kaynak.slice(kaynak.indexOf('function onConfirmExpired('), kaynak.indexOf('function onConfirmPlaced('))
+        expect(govde).toContain("bannerKey.value = code ? errorKeyOf(code) : 'stockTrade.quote.updated'")
+        expect(govde).not.toContain('cowErrorKey(')
+        expect(govde).toContain("code === 'STOCK_GATE'")
     })
 })
 

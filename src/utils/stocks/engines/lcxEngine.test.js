@@ -9,7 +9,7 @@ import { buildUnrefDisplay, checkUnrefExec, parseUnrefDisplay, parseUnrefGuard }
 import { gateLockedReply } from '../../stockGate/errors'
 import { ENGINE_ERROR } from './errors'
 import {
-  LCX_PLACE_FIELDS, LCX_PLACE_OPTIONAL_FIELDS, LCX_PLACE_UNREF_FIELDS, LCX_QUOTE_TTL_MS, createLcxEngine, lcxEngine, lcxReplyCode,
+  LCX_BUILD_REFUSAL_CODES, LCX_PLACE_FIELDS, LCX_PLACE_OPTIONAL_FIELDS, LCX_PLACE_UNREF_FIELDS, LCX_QUOTE_TTL_MS, createLcxEngine, lcxEngine, lcxReplyCode,
 } from './lcxEngine'
 import { pancakeEngine } from './pancakeEngine'
 
@@ -115,6 +115,11 @@ describe('arayuz', () => {
       expect(typeof pancakeEngine[k]).toBe('function')
     }
   })
+  it('K32.6: closesOnRefusal yalniz LCX motorunda var (onay katmani baska motorlarda bugunku gibi)', () => {
+    expect(typeof lcxEngine.closesOnRefusal).toBe('function')
+    expect(typeof createLcxEngine().closesOnRefusal).toBe('function')
+    expect('closesOnRefusal' in pancakeEngine).toBe(false)
+  })
   it.each(Object.keys(LCX_PAY_TOKENS).map(Number))('payTokens(%i): sira USDC, USDT, native; adres ve ondalik tablodaki gibi', (chainId) => {
     const t = lcxEngine.payTokens(chainId)
     expect(t).toHaveLength(3)
@@ -190,6 +195,7 @@ describe('arayuz', () => {
   it.each([
     'REF_PRICE_OFF', 'REF_PRICE_OFF_CLOSED', 'NO_REFERENCE_PRICE', 'INSUFFICIENT_LIQUIDITY', 'RWA_EXCLUDED', 'ISSUER_MISMATCH', 'LCX_UNAVAILABLE',
     'LCX_TX_REJECTED', 'SLIPPAGE_LIMIT', 'UNREF_CAP', 'UNREF_PRICE_OFF', 'UNREF_COST', 'UNREF_BUY_PAUSED', 'UNREF_ACK',
+    'OFF_REFERENCE', 'PRICING_UNRELIABLE', 'PREPARE_REFUSED',
   ])('errorKey: yeni kod %s kendi anahtarina gider', (code) => {
     expect(lcxEngine.errorKey(code)).toBe(`stockTrade.error.${code}`)
   })
@@ -515,7 +521,7 @@ const lcxRefused = (lcxCode, lcxDetails) => ({ error: `LCX reddetti: ${lcxCode}`
 const coded = (code, extra = {}) => ({ error: code, code, ...extra })
 const MAPPING = [
   ['below_tolerance', lcxRefused('below_tolerance'), 'REF_PRICE_OFF'],
-  ['off_reference', lcxRefused('off_reference'), 'REF_PRICE_OFF'],
+  ['off_reference', lcxRefused('off_reference'), 'OFF_REFERENCE'],
   ['no_reference_price', lcxRefused('no_reference_price'), 'NO_REFERENCE_PRICE'],
   ['no_reference_rate', lcxRefused('no_reference_rate'), 'NO_REFERENCE_PRICE'],
   ['insufficient_liquidity', lcxRefused('insufficient_liquidity'), 'INSUFFICIENT_LIQUIDITY'],
@@ -545,11 +551,38 @@ const MAPPING = [
   ['unref_cost', lcxRefused('unref_cost'), 'UNREF_COST'],
   ['unref_buy_paused', lcxRefused('unref_buy_paused'), 'UNREF_BUY_PAUSED'],
   ['impact_too_high (LCX)', lcxRefused('impact_too_high'), 'UNREF_COST'],
-  ['pricing_unreliable (LCX)', lcxRefused('pricing_unreliable'), 'UNREF_PRICE_OFF'],
+  ['pricing_unreliable (LCX)', lcxRefused('pricing_unreliable'), 'PRICING_UNRELIABLE'],
   ['transfer_tax (LCX)', lcxRefused('transfer_tax'), 'RWA_EXCLUDED'],
   ['transfer_blocked (LCX)', lcxRefused('transfer_blocked'), 'RWA_EXCLUDED'],
   ['LCX_UNREF_CAP (arka plan, yurutme tavani)', coded('LCX_UNREF_CAP'), 'UNREF_CAP'],
   ['LCX_UNREF_ACK (arka plan, onay yok)', coded('LCX_UNREF_ACK'), 'UNREF_ACK'],
+  // too_large_for_block (LCX): hissede mevcut likidite cumlesi (errorInfo yok; LCX_REFUSED yolu).
+  ['too_large_for_block (LCX)', lcxRefused('too_large_for_block'), 'INSUFFICIENT_LIQUIDITY'],
+  // BUILD reddi (SWAP yaniti): arka plan `LCX_UNAVAILABLE` + `lcxCode` tasir (lcxErrorBody). Tablodaki kod kendi motor kodunu, baska HER
+  // dize PREPARE_REFUSED verir (kapali kume; ad tabanli tuzaklar dahil). Kapali-piyasa donusumu yoktur (build yanitinda lcxDetails yok).
+  ['build below_tolerance', coded('LCX_UNAVAILABLE', { lcxCode: 'below_tolerance' }), 'REF_PRICE_OFF'],
+  ['build off_reference', coded('LCX_UNAVAILABLE', { lcxCode: 'off_reference' }), 'OFF_REFERENCE'],
+  ['build no_reference_price', coded('LCX_UNAVAILABLE', { lcxCode: 'no_reference_price' }), 'NO_REFERENCE_PRICE'],
+  ['build insufficient_liquidity', coded('LCX_UNAVAILABLE', { lcxCode: 'insufficient_liquidity' }), 'INSUFFICIENT_LIQUIDITY'],
+  ['build too_large_for_block', coded('LCX_UNAVAILABLE', { lcxCode: 'too_large_for_block' }), 'INSUFFICIENT_LIQUIDITY'],
+  ['build use_rwa', coded('LCX_UNAVAILABLE', { lcxCode: 'use_rwa' }), 'RWA_EXCLUDED'],
+  ['build transfer_tax', coded('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' }), 'RWA_EXCLUDED'],
+  ['build transfer_blocked', coded('LCX_UNAVAILABLE', { lcxCode: 'transfer_blocked' }), 'RWA_EXCLUDED'],
+  ['build impact_too_high', coded('LCX_UNAVAILABLE', { lcxCode: 'impact_too_high' }), 'UNREF_COST'],
+  ['build pricing_unreliable', coded('LCX_UNAVAILABLE', { lcxCode: 'pricing_unreliable' }), 'PRICING_UNRELIABLE'],
+  ['build no_route', coded('LCX_UNAVAILABLE', { lcxCode: 'no_route' }), 'NO_ROUTE'],
+  ['build slippage_mismatch (ikinci kez)', coded('LCX_UNAVAILABLE', { lcxCode: 'slippage_mismatch' }), 'PREPARE_REFUSED'],
+  ['build maker_unsupported', coded('LCX_UNAVAILABLE', { lcxCode: 'maker_unsupported' }), 'PREPARE_REFUSED'],
+  ['build route_not_executable', coded('LCX_UNAVAILABLE', { lcxCode: 'route_not_executable' }), 'PREPARE_REFUSED'],
+  ['build bad_request', coded('LCX_UNAVAILABLE', { lcxCode: 'bad_request' }), 'PREPARE_REFUSED'],
+  ['build bad_recipient', coded('LCX_UNAVAILABLE', { lcxCode: 'bad_recipient' }), 'PREPARE_REFUSED'],
+  ['build reserve_balance', coded('LCX_UNAVAILABLE', { lcxCode: 'reserve_balance' }), 'PREPARE_REFUSED'],
+  ['build decimals_mismatch', coded('LCX_UNAVAILABLE', { lcxCode: 'decimals_mismatch' }), 'PREPARE_REFUSED'],
+  ['build yeni_bir_kod', coded('LCX_UNAVAILABLE', { lcxCode: 'yeni_bir_kod' }), 'PREPARE_REFUSED'],
+  ['build __proto__', coded('LCX_UNAVAILABLE', { lcxCode: '__proto__' }), 'PREPARE_REFUSED'],
+  ['build constructor', coded('LCX_UNAVAILABLE', { lcxCode: 'constructor' }), 'PREPARE_REFUSED'],
+  ['build toString', coded('LCX_UNAVAILABLE', { lcxCode: 'toString' }), 'PREPARE_REFUSED'],
+  ['build hasOwnProperty', coded('LCX_UNAVAILABLE', { lcxCode: 'hasOwnProperty' }), 'PREPARE_REFUSED'],
 ]
 
 describe('hata esleme tablosu: quote', () => {
@@ -578,10 +611,23 @@ describe('hata esleme tablosu: quote', () => {
       expect(await lcxEngine.quote(buyReq())).toMatchObject({ success: false, code: ENGINE_ERROR.UNKNOWN })
     }
   })
-  it('red kodu LCX_REFUSED disinda lcxCode tasiyorsa lcxCode okunmaz', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    installChrome({ replies: { SWAP_QUOTE: { error: 'x', code: 'LCX_UNAVAILABLE', lcxCode: 'below_tolerance' } } })
-    expect((await lcxEngine.quote(buyReq())).code).toBe(ENGINE_ERROR.LCX_UNAVAILABLE)
+  it('LCX_UNAVAILABLE + dize lcxCode OKUNUR (build reddi); LCX_REQUOTE gibi baska kodlar lcxCode okumaz; dize olmayan lcxCode LCX_UNAVAILABLE kalir', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const codeOf = async (reply) => {
+      installChrome({ replies: { SWAP_QUOTE: reply } })
+      return (await lcxEngine.quote(buyReq())).code
+    }
+    expect(await codeOf({ error: 'x', code: 'LCX_UNAVAILABLE', lcxCode: 'below_tolerance' })).toBe(ENGINE_ERROR.REF_PRICE_OFF)
+    // bos dize de dizedir: tabloda yok -> PREPARE_REFUSED (sebep uydurulmaz)
+    expect(await codeOf({ error: 'x', code: 'LCX_UNAVAILABLE', lcxCode: '' })).toBe(ENGINE_ERROR.PREPARE_REFUSED)
+    // LCX_REQUOTE lcxCode tasisa da QUOTE_EXPIRED kalir ve lcxCode yok sayilir (impact_too_high okunsaydi UNREF_COST olurdu)
+    for (const lcxCode of ['below_tolerance', 'QUOTE_EXPIRED', 'impact_too_high', 'yeni_bir_kod']) {
+      expect(await codeOf({ error: 'x', code: 'LCX_REQUOTE', lcxCode }), lcxCode).toBe(ENGINE_ERROR.QUOTE_EXPIRED)
+    }
+    for (const lcxCode of [5, null, {}, [], true, undefined]) {
+      expect(await codeOf({ error: 'x', code: 'LCX_UNAVAILABLE', lcxCode }), String(JSON.stringify(lcxCode))).toBe(ENGINE_ERROR.LCX_UNAVAILABLE)
+    }
+    expect(spy).not.toHaveBeenCalled()
   })
   it('hicbir red LCX_REFUSED / LCX_UNAVAILABLE bugunku takas motoruna dusmez: yalniz tek SWAP_QUOTE gider', async () => {
     installChrome({ replies: { SWAP_QUOTE: lcxRefused('use_rwa') } })
@@ -1192,6 +1238,12 @@ describe('place', () => {
       setSwapReply(lcxRefused('yeni_bir_kod'))
       expect(await lcxEngine.place(placeArgs(q2))).toEqual({ ok: false, code: ENGINE_ERROR.SWAP_FAILED })
     })
+    it('build reddi LCX_UNAVAILABLE + taninmayan lcxCode PREPARE_REFUSED; teklif used kalir (ikinci place QUOTE_USED)', async () => {
+      const q = await quoted()
+      setSwapReply(coded('LCX_UNAVAILABLE', { lcxCode: 'yeni_bir_kod' }))
+      expect(await lcxEngine.place(placeArgs(q))).toEqual({ ok: false, code: ENGINE_ERROR.PREPARE_REFUSED })
+      expect(await lcxEngine.place(placeArgs(q))).toEqual({ ok: false, code: ENGINE_ERROR.QUOTE_USED })
+    })
     it('SWAP yaniti yok / sendMessage firlatir -> UNKNOWN (gonderilmis olabilir, "basarisiz" denmez)', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const q1 = await quoted()
@@ -1271,6 +1323,9 @@ describe('kaynak taramasi', () => {
   it('kapi modulunu karar icin import ETMEZ (kapi arka planda; yalniz sentinel ayristirilir)', () => {
     expect(src).not.toMatch(/getStockGate|evaluateIssuer|evaluate\(/)
   })
+  it('beforeEach spy dondurmez (govde suslu parantezli): vitest donen fonksiyonu teardown sayar ve her testte bos stderr basar (R7.2)', () => {
+    expect(readFileSync(new URL(import.meta.url), 'utf8')).not.toMatch(/beforeEach\(\(\) => vi\.spyOn\(/)
+  })
 })
 
 // Gorev 8: ekran ATS ucret teklifinin LCX reddini (useAtsOpFee: errorCode + lcxCode) ayni esleme tablolariyla okunur metne cevirir.
@@ -1292,11 +1347,25 @@ describe('lcxReplyCode (ATS ucret teklifi reddi -> motor kodu)', () => {
     [{ code: 'LCX_REFUSED', lcxCode: 'unref_cost' }, ENGINE_ERROR.UNREF_COST],
     [{ code: 'LCX_REFUSED', lcxCode: 'unref_buy_paused' }, ENGINE_ERROR.UNREF_BUY_PAUSED],
     [{ code: 'LCX_REFUSED', lcxCode: 'impact_too_high' }, ENGINE_ERROR.UNREF_COST],
-    [{ code: 'LCX_REFUSED', lcxCode: 'pricing_unreliable' }, ENGINE_ERROR.UNREF_PRICE_OFF],
+    [{ code: 'LCX_REFUSED', lcxCode: 'pricing_unreliable' }, ENGINE_ERROR.PRICING_UNRELIABLE],
     [{ code: 'LCX_REFUSED', lcxCode: 'transfer_tax' }, ENGINE_ERROR.RWA_EXCLUDED],
     [{ code: 'LCX_REFUSED', lcxCode: 'transfer_blocked' }, ENGINE_ERROR.RWA_EXCLUDED],
+    [{ code: 'LCX_REFUSED', lcxCode: 'off_reference' }, ENGINE_ERROR.OFF_REFERENCE],
+    // build reddi (LCX_UNAVAILABLE + lcxCode): ATS ucret onizlemesi de ayni okumayi kullanir
+    [{ code: 'LCX_UNAVAILABLE', lcxCode: 'impact_too_high' }, ENGINE_ERROR.UNREF_COST],
+    [{ code: 'LCX_UNAVAILABLE', lcxCode: 'yeni_bir_kod' }, ENGINE_ERROR.PREPARE_REFUSED],
+    [{ code: 'LCX_UNAVAILABLE', lcxCode: 5 }, ENGINE_ERROR.LCX_UNAVAILABLE],
   ])('%j -> %s', (reply, beklenen) => {
     expect(lcxReplyCode(reply)).toBe(beklenen)
+  })
+
+  // Yalniz LCX_UNAVAILABLE dize lcxCode okur: kardes kodlar lcxCode tasisa da KENDI motor kodunu verir (lcxCode yok sayilir).
+  it.each([
+    ['LCX_TX_MISMATCH', ENGINE_ERROR.LCX_TX_REJECTED], ['LCX_QUOTE_MISMATCH', ENGINE_ERROR.QUOTE_EXPIRED], ['LCX_SLIPPAGE_LIMIT', ENGINE_ERROR.SLIPPAGE_LIMIT],
+    ['LCX_UNREF_CAP', ENGINE_ERROR.UNREF_CAP], ['LCX_UNREF_ACK', ENGINE_ERROR.UNREF_ACK], ['INSUFFICIENT_BALANCE', ENGINE_ERROR.INSUFFICIENT_BALANCE],
+    ['ONCHAIN_FAILED', ENGINE_ERROR.SWAP_REVERTED], ['QUOTE_EXPIRED', ENGINE_ERROR.QUOTE_EXPIRED], ['LCX_FOO', ENGINE_ERROR.UNKNOWN], [undefined, ENGINE_ERROR.UNKNOWN],
+  ])('%s + dize lcxCode: lcxCode yok sayilir, kendi kodu %s', (code, beklenen) => {
+    for (const lcxCode of ['impact_too_high', 'below_tolerance', 'yeni_bir_kod']) expect(lcxReplyCode({ code, lcxCode }), lcxCode).toBe(beklenen)
   })
 
   it('tanimayan / bozuk yanit UNKNOWN (sebep uydurulmaz); prototip adlari tabloya karismaz', () => {
@@ -1322,10 +1391,11 @@ describe('lcxReplyCode (ATS ucret teklifi reddi -> motor kodu)', () => {
 // ABD piyasasi kapaliyken alimlarin cogunu below_tolerance ile reddeder. Sebep tutar degil kapali piyasa oldugundan, red govdesi
 // `marketOpen === false` (kesin boolean false) tasiyorsa motor REF_PRICE_OFF yerine REF_PRICE_OFF_CLOSED der. Baska her durum (true,
 // null, yok, "false" dizesi, bozuk lcxDetails) bugunku REF_PRICE_OFF olarak kalir; diger red kodlari marketOpen'dan etkilenmez.
-describe('piyasa kapali: REF_PRICE_OFF_CLOSED (below_tolerance / off_reference + marketOpen === false)', () => {
+describe('piyasa kapali: REF_PRICE_OFF_CLOSED (below_tolerance + marketOpen === false)', () => {
   // Canli red govdesinin sunucudan gecen hali (lcxController DETAIL_FIELDS): marketOpen, refDeviationBps, refusalReason ... lcxDetails'a girer.
   const LIVE_DETAILS = { marketOpen: false, refusalReason: 'below_tolerance', refDeviationBps: -109.93 }
-  const REF_CODES = ['below_tolerance', 'off_reference']
+  // Kapali-piyasa donusumu YALNIZ below_tolerance icindir (LCX bunu yalniz o kod icin belgeler); off_reference kendi kodunu (OFF_REFERENCE) verir.
+  const REF_CODES = ['below_tolerance']
   const rawRefused = (lcxCode, lcxDetails) => ({ error: `LCX reddetti: ${lcxCode}`, code: 'LCX_REFUSED', lcxCode, lcxDetails })
   const CLOSED = [
     ['marketOpen false', { marketOpen: false }],
@@ -1357,11 +1427,14 @@ describe('piyasa kapali: REF_PRICE_OFF_CLOSED (below_tolerance / off_reference +
     ['issuer_mismatch', 'ISSUER_MISMATCH'],
     ['price_moved', 'QUOTE_EXPIRED'],
     ['no_route', 'NO_ROUTE'],
+    ['off_reference', 'OFF_REFERENCE'],
+    ['pricing_unreliable', 'PRICING_UNRELIABLE'],
+    ['impact_too_high', 'UNREF_COST'],
   ]
   const refCases = (variants) => REF_CODES.flatMap((c) => variants.map(([n, d]) => [c, n, d]))
 
   describe('quote', () => {
-    beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}))
+    beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}) })
     const quoteWith = async (reply, req = buyReq()) => {
       installChrome({ replies: { SWAP_QUOTE: reply } })
       return lcxEngine.quote(req)
@@ -1389,9 +1462,10 @@ describe('piyasa kapali: REF_PRICE_OFF_CLOSED (below_tolerance / off_reference +
       expect(await quoteWith(rawRefused('below_tolerance', LIVE_DETAILS), sellReq())).toEqual({ success: false, code: 'REF_PRICE_OFF_CLOSED' })
       expect(await quoteWith(rawRefused('below_tolerance', { marketOpen: true }), sellReq())).toEqual({ success: false, code: 'REF_PRICE_OFF' })
     })
-    it('LCX_REFUSED olmayan yanit lcxCode / lcxDetails tasisa da LCX_UNAVAILABLE kalir', async () => {
+    it('LCX_UNAVAILABLE + below_tolerance: lcxDetails.marketOpen false olsa bile REF_PRICE_OFF (build yanitinda kapali-piyasa donusumu yok)', async () => {
       const res = await quoteWith({ error: 'x', code: 'LCX_UNAVAILABLE', lcxCode: 'below_tolerance', lcxDetails: LIVE_DETAILS })
-      expect(res.code).toBe(ENGINE_ERROR.LCX_UNAVAILABLE)
+      expect(res).toEqual({ success: false, code: ENGINE_ERROR.REF_PRICE_OFF })
+      expect(res.code).not.toBe(ENGINE_ERROR.REF_PRICE_OFF_CLOSED)
     })
     it('kapali piyasa reddinde teklif kaydedilmez: place QUOTE_NOT_FOUND', async () => {
       const res = await quoteWith(rawRefused('below_tolerance', LIVE_DETAILS))
@@ -1426,6 +1500,9 @@ describe('piyasa kapali: REF_PRICE_OFF_CLOSED (below_tolerance / off_reference +
     it.each(OTHERS)('%s + marketOpen false -> %s', async (lcxCode, code) => {
       expect(await placeWith(rawRefused(lcxCode, LIVE_DETAILS))).toEqual({ ok: false, code })
     })
+    it('LCX_UNAVAILABLE + below_tolerance (build reddi): marketOpen false olsa bile REF_PRICE_OFF', async () => {
+      expect(await placeWith({ error: 'x', code: 'LCX_UNAVAILABLE', lcxCode: 'below_tolerance', lcxDetails: LIVE_DETAILS })).toEqual({ ok: false, code: 'REF_PRICE_OFF' })
+    })
     it('red sonrasi teklif used kalir (ikinci place QUOTE_USED): kapali piyasa kodu cift gonderim yolu acmaz', async () => {
       const args = await quotedPlace()
       currentReplies.SWAP = rawRefused('below_tolerance', LIVE_DETAILS)
@@ -1450,5 +1527,38 @@ describe('piyasa kapali: REF_PRICE_OFF_CLOSED (below_tolerance / off_reference +
     expect(ENGINE_ERROR.REF_PRICE_OFF_CLOSED).toBe('REF_PRICE_OFF_CLOSED')
     expect(lcxEngine.errorKey('REF_PRICE_OFF_CLOSED')).toBe('stockTrade.error.REF_PRICE_OFF_CLOSED')
     expect(lcxEngine.errorKey('REF_PRICE_OFF')).toBe('stockTrade.error.REF_PRICE_OFF')
+  })
+})
+
+// K32.6: onay katmani imza oncesi build reddinde KAPANIR; hangi motor kodlari build reddidir sorusunun tek yaniti motorun kendisidir.
+describe('build reddi kodlari ve closesOnRefusal (K32.6)', () => {
+  const BEKLENEN = [
+    'REF_PRICE_OFF', 'OFF_REFERENCE', 'NO_REFERENCE_PRICE', 'INSUFFICIENT_LIQUIDITY', 'RWA_EXCLUDED', 'ISSUER_MISMATCH', 'QUOTE_EXPIRED', 'NO_ROUTE',
+    'UNREF_CAP', 'UNREF_PRICE_OFF', 'UNREF_COST', 'UNREF_BUY_PAUSED', 'PRICING_UNRELIABLE', 'PREPARE_REFUSED',
+  ]
+
+  it('LCX_BUILD_REFUSAL_CODES: tam 14 kod, ilk gorulme sirasi, donmus, hepsi kapali kumede', () => {
+    expect([...LCX_BUILD_REFUSAL_CODES]).toEqual(BEKLENEN)
+    expect(Object.isFrozen(LCX_BUILD_REFUSAL_CODES)).toBe(true)
+    for (const kod of LCX_BUILD_REFUSAL_CODES) expect(ENGINE_ERROR[kod]).toBe(kod)
+  })
+
+  it('kume mapReply nin LCX_UNAVAILABLE + dize lcxCode icin uretebildigi kodlarin TAMAMIDIR: REFUSAL_CODE nin her satiri ve tabloda olmayan her dize', () => {
+    const kaynak = readFileSync(new URL('./lcxEngine.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+    const bas = kaynak.indexOf('const REFUSAL_CODE = Object.freeze({')
+    const tablo = kaynak.slice(bas, kaynak.indexOf('\n})\n', bas))
+    const anahtarlar = [...tablo.matchAll(/^ {2}(\w+): ENGINE_ERROR\.\w+,/gm)].map((m) => m[1])
+    expect(anahtarlar).toHaveLength(22)
+    const uretilen = new Set([...anahtarlar, 'yeni_bir_kod', '', '__proto__', 'constructor', 'toString', 'hasOwnProperty'].map((lcxCode) => lcxReplyCode({ code: 'LCX_UNAVAILABLE', lcxCode })))
+    expect([...uretilen].sort()).toEqual([...BEKLENEN].sort())
+  })
+
+  it('closesOnRefusal: kumedeki 14 kod true; baska her kod (kapanmayan LCX / CoW / pancake kodlari), dize olmayan deger ve prototip adlari false', () => {
+    for (const kod of BEKLENEN) expect(lcxEngine.closesOnRefusal(kod), kod).toBe(true)
+    for (const kod of ['REF_PRICE_OFF_CLOSED', 'LCX_UNAVAILABLE', 'LCX_TX_REJECTED', 'SLIPPAGE_LIMIT', 'UNREF_ACK', 'INSUFFICIENT_BALANCE', 'SWAP_REVERTED', 'SWAP_FAILED',
+      'UNKNOWN', 'ATS_BLOCKED', 'STOCK_GATE', 'QUOTE_USED', 'QUOTE_NOT_FOUND', 'ACCOUNT_CHANGED', 'NETWORK', 'FORBIDDEN']) {
+      expect(lcxEngine.closesOnRefusal(kod), kod).toBe(false)
+    }
+    for (const deger of [undefined, null, 5, {}, [], '', '__proto__', 'constructor', 'toString']) expect(lcxEngine.closesOnRefusal(deger), String(deger)).toBe(false)
   })
 })

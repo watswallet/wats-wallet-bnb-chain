@@ -17,7 +17,7 @@ import {
   makeEthersSigner, savePendingSettlement, loadPendingOp, _setAtsSettlementStore,
   toBackendAuthorization,
   estimateCallGas, buildAtsGasParams, EXECUTE_OVERHEAD_GAS, NEW_ACCOUNT_GAS, MIN_BOOTSTRAP_CALL_GAS,
-  resolveGasPrice, paymasterAllowlist, _resetPaymasterAllowlist,
+  resolveGasPrice, paymasterAllowlist, _resetPaymasterAllowlist, atsFeeCeilingOf,
 } from './atsPaymaster'
 
 const cfg = getAtsConfig(421614)
@@ -271,6 +271,41 @@ describe('assertQuoteWithinApproval', () => {
   })
   it('toleransi asan artis IPTAL', () => {
     expect(() => assertQuoteWithinApproval({ freshFee: 2.0, approvedFee: 1.25 })).toThrow(/asti/i)
+  })
+  // T7 / K34.1 (spec 4.3.6): tavan asimi KODSUZ firlatilir ve atsFeeCeiling alani tasir (arka plan ogrenen tabani atsFeeCeilingOf ile okur). `callGasLimit` BU fonksiyonda yazilmaz:
+  // gaz nesnesini bilen executeAtsTransfer ekler (tagCeiling; atsPaymaster.send.test.js).
+  it('tavan asimi KODSUZ firlatilir (K34.1): yalniz permanent ve atsFeeCeiling alani; callGasLimit YAZILMAZ', () => {
+    let e
+    try { assertQuoteWithinApproval({ freshFee: 2.0, approvedFee: 1.25 }) } catch (err) { e = err }
+    expect(e).toBeInstanceOf(Error)
+    expect(e.permanent).toBe(true)
+    expect(e.code).toBeUndefined()
+    expect(Object.keys(e).sort()).toEqual(['atsFeeCeiling', 'permanent'])
+    expect(e.atsFeeCeiling).toEqual({})
+    expect(e.callGasLimit).toBeUndefined()
+    expect(atsFeeCeilingOf(e)).toBe(e.atsFeeCeiling)
+    expect(e.message).toMatch(/asti/i) // mesaj degismedi
+  })
+  it('komisyonlu tavanin asimi da ayni isareti tasir, kodsuz; tavan icindeki ucret hic firlatmaz', () => {
+    let e
+    try { assertQuoteWithinApproval({ freshFee: 16.6, approvedFee: 10, approvedCommission: 4 }) } catch (err) { e = err }
+    expect(e.code).toBeUndefined()
+    expect(atsFeeCeilingOf(e)).not.toBeNull()
+    expect(e.permanent).toBe(true)
+    expect(() => assertQuoteWithinApproval({ freshFee: 16.5, approvedFee: 10, approvedCommission: 4 })).not.toThrow()
+  })
+  it('atsFeeCeilingOf: yalniz KENDI nesne alani; baska her sey null; hicbir girdide firlatmaz (K35.11b)', () => {
+    for (const girdi of [null, undefined, 'x', 5, {}]) expect(atsFeeCeilingOf(girdi)).toBeNull()
+    const own = { atsFeeCeiling: {} }
+    expect(atsFeeCeilingOf(own)).toBe(own.atsFeeCeiling)
+    expect(atsFeeCeilingOf(Object.create({ atsFeeCeiling: {} }))).toBeNull() // miras alinan alan isaret degildir
+    for (const deger of [5, null, 'x', true]) expect(atsFeeCeilingOf({ atsFeeCeiling: deger })).toBeNull()
+    expect(atsFeeCeilingOf({ code: 'ATS_FEE_ABOVE_APPROVAL' })).toBeNull() // T7'nin eski kodlu bicimi isaret degildir
+    // Sarmal: bu fonksiyon `.catch(tagCeiling)` icinde calisir, orada firlatan bir hata gercek hatanin yerini alirdi.
+    expect(atsFeeCeilingOf({ get atsFeeCeiling() { throw new Error('x') } })).toBeNull()
+    const firlat = () => { throw new Error('tuzak') }
+    expect(atsFeeCeilingOf(new Proxy({}, { getOwnPropertyDescriptor: firlat, get: firlat, has: firlat }))).toBeNull()
+    expect(atsFeeCeilingOf(new Proxy({ atsFeeCeiling: {} }, { get: firlat }))).toBeNull()
   })
   it('onaylanan tutar yoksa kontrol atlanir', () => {
     expect(() => assertQuoteWithinApproval({ freshFee: 99, approvedFee: null })).not.toThrow()

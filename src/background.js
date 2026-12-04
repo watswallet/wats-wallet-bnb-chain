@@ -34,21 +34,22 @@ import { FEE_SETTLE_QUEUE_WAIT_MS } from './utils/cow/config'
 import * as cowQuoteStore from './utils/cow/quoteStore'
 import * as cowOrders from './utils/cow/orders'
 import { executeSponsored, getGasTokenOptions } from './utils/smartAccount'
-import { executeAtsTransfer, quoteAtsTransfer, runAtsOnboarding, readAtsStatus, extractUserOpSuccess } from './utils/atsPaymaster'
+import { executeAtsTransfer, quoteAtsTransfer, runAtsOnboarding, readAtsStatus, extractUserOpSuccess, ATS_OP_ABOVE_TX_CAP, atsFeeCeilingOf } from './utils/atsPaymaster'
 import { makeRelayedGate } from './utils/relayedResolve.js'
 import { toMessageSafe } from './utils/messageSafe'
 import { DAPP_METHODS, isSolanaAction, isCowAction, isPrivateModeAction, messageBlockReason } from './utils/messageGate'
 import { isUserActivity } from './utils/activityActions'
 import { SOLANA_ENABLED, PRIVACY_ENABLED, XSTOCKS_ENABLED, XSTOCKS_ATS_FEE_ENABLED, ANALYTICS_ENABLED, PRIVATE_ATS_SALE, LCX_ENABLED } from './utils/featureFlags'
 import { lcxEligible, lcxKindFor, toLcxToken, slippageToBps } from './utils/lcx/select'
-import { fetchLcxQuote, fetchLcxStablecoins, fetchLcxBuild, evictLcxQuote, LcxUnavailableError, LcxRefusalError } from './utils/lcx/client'
+import { fetchLcxQuote, fetchLcxStablecoins, fetchLcxBuild, evictLcxQuote, evictLcxStablecoins, LCX_TIMEOUT_MS, LcxUnavailableError, LcxRefusalError } from './utils/lcx/client'
 import { lcxSwapData } from './utils/lcx/mapQuote'
 import { lcxPayToken } from './utils/lcx/payTokens'
 import { hydrateLcxStockRows, refreshLcxStockRows, LCX_STOCK_REFRESH_MAX_AGE_MS } from './utils/lcx/stockRows'
 import { rememberRwaQuote, recallRwaQuote } from './utils/lcx/rwaQuoteMemory'
-import { verifyLcxSwapTx, approvalTargetFor, LCX_ROUTERS, LCX_NATIVE } from './utils/lcx/routerGuard'
-import { assertLcxQuoteMatches, buildLcxCalls, toLcxExecError, lcxErrorBody, LcxExecError } from './utils/lcx/calls'
+import { inspectLcxSwapTx, approvalTargetFor, LCX_ROUTERS, LCX_NATIVE } from './utils/lcx/routerGuard'
+import { assertLcxQuoteMatches, buildLcxCalls, plainCalls, toLcxExecError, lcxErrorBody, LcxExecError, createMismatchBreaker, mismatchKey } from './utils/lcx/calls'
 import { admitUnrefQuote, checkUnrefExec } from './utils/lcx/unrefGuard'
+import { lcxPreviewGas, createLcxLearnedFloor, lcxLearnKey, parseLcxGasHint, lcxSendGas, lcxEoaGasLimit } from './utils/lcx/gas'
 import { clampToDecimals, clampFloatDust } from './utils/swapValidation'
 import { getNativeSymbol } from './utils/nativeChainInfo'
 import { payloadTouchesPrivate } from './utils/privacy/privateAddressScan'
@@ -3282,6 +3283,8 @@ async function swap(message, sender, sendResponse) {
   
   const promise = new Promise((resolve, reject) => {
     transactionQueue.push(async () => {
+      // try'dan ONCE: catch bunu gormeli (try icinde bildirilen let catch'te ReferenceError atar ve acilir pencere hic yanit almaz).
+      let lcxPrepared = false
       try {
         updateTxStatus(txId, 'processing', { chainId, amount, type: 'Swap' })
         const found = supported_chains.find(chain => chain.chainId === chainId)
@@ -3318,8 +3321,11 @@ async function swap(message, sender, sendResponse) {
         // (prepareLcxSwap); asagidaki UC yol (ATS / gazsiz / normal) bugunku cagri listesi yerine bunu kullanir. Ret
         // varsa burada firlatir: hicbir yola, imzaya ya da bugunku motora (yedek) ulasilmaz. lcxQuote yoksa null.
         const lcx = hasLcxQuote(message.message)
-          ? await prepareLcxSwap({ message: message.message, account, wallet, provider, swapManager, now: Date.now(), rwa })
+          ? await prepareLcxSwap({ message: message.message, account, wallet, provider, swapManager, now: Date.now(), rwa, preview: false })
           : null
+        // Hazirlik dondu (LCX olmayan mesajda da): bundan sonraki hata imzadan onceki ret sayilmaz, kart ve sayim eski yolda kalir
+        // (tek istisna K25: catch'teki capRefusal). Bkz. catch'in basindaki erken donus dali.
+        lcxPrepared = true
 
         // ATS: swap ucreti ATS ile + OP BASINA KOMISYON (belge "Swap ve Bridge Komisyonu").
         //
@@ -3330,8 +3336,10 @@ async function swap(message, sender, sendResponse) {
         //
         // Komisyon, buildOpCallData icinde calls[0]'a konur ve YALNIZ 'local' bolgede
         // (BSC) — spoke zincirlerde komisyon zaten BSC tahsilatinin icindedir.
-        const { atsSwap, atsQuoted } = message.message
-        if (atsSwap && isAtsChain(chainId)) {
+        // Gonderim yolu TEK yardimcidan okunur (lcxSendPath): prepareLcxSwap makerSwap'in gazsiz yolda reddi icin ayni kurali kullanir.
+        const sendPath = lcxSendPath(message.message, chainId)
+        const { atsQuoted } = message.message
+        if (sendPath === 'ats') {
           // NATIVE GIRDILI SWAP (BNB -> token) ENGELLENMEZ ve bu bilincli:
           // §06.3'un hedefi native->native KOPRU rotalaridir (bkz. buildBridgeCalls). Bir
           // swap'ta `msg.value` kullanicinin KENDI hesabindan cikar — paymaster yalnizca
@@ -3395,8 +3403,10 @@ async function swap(message, sender, sendResponse) {
 
         // GASLESS: approve + swap tek UserOp'ta (token ile gas)
         const { gasToken, bundlerBase } = message.message
-        if (gasToken && isGaslessChain(chainId)) {
-          const { calls } = lcx || await swapManager.buildSwapCalls(inTokenAddress, outTokenAddress, amount, slippage)
+        if (sendPath === 'gasless') {
+          // LCX cagri listesi tanimlayici (lcxGas) tasiyabilir: bundler'a / viem'e YALNIZ duz { to, value, data } gider.
+          const { calls: rawCalls } = lcx || await swapManager.buildSwapCalls(inTokenAddress, outTokenAddress, amount, slippage)
+          const calls = lcx ? plainCalls(rawCalls) : rawCalls
           const bundlerToken = await getBundlerToken({ signer: wallet, bundlerBase })
           const { hash, waitPromise } = await executeSponsored({
             privateKey: wallet.privateKey, chainId, rpcUrl: found.rpc[0].url, bundlerBase, calls, gasToken, bundlerToken,
@@ -3434,11 +3444,36 @@ async function swap(message, sender, sendResponse) {
         });
         
       } catch (error) {
+        // K25: ATS islem sinirina takilan LCX takasi (ATS_OP_ABOVE_TX_CAP) too_large_for_block'a eslenir (modul duzeyi lcxTxCapRefusal).
+        const capRefusal = lcxTxCapRefusal(message.message, error)
+        // IMZADAN ONCE RET (spec 4.4.4): prepareLcxSwap donmeden firlayan LcxExecError (teklif, bakiye, build, koruma retleri; maker_unsupported
+        // ve too_large_for_block dahil) ve K25 (ATS_OP_ABOVE_TX_CAP: paymaster'dan hicbir sey istenmeden durur) hayalet kart birakmaz ve
+        // takas hatasi sayilmaz: kart silinir, yanit gider, donulur. Silme sinirli beklenir, hatasi reddi gizlemez. Hazirlik dondukten sonraki
+        // hatalar (ONCHAIN_FAILED, route_not_executable, K37 govdesi, ucret tavani, ATS_PREVIEW_ON_SEND) asagidaki eski yolda kalir.
+        const refusedBeforeSend = capRefusal !== null || (hasLcxQuote(message.message) && !lcxPrepared && error instanceof LcxExecError)
+        if (refusedBeforeSend) {
+          // Silme en cok LCX_REFUSAL_DELETE_WAIT_MS beklenir: depo hic donmezse yanit ve transactionQueue gorevi tikanmaz (T13 oncesi ret
+          // yaniti depoya bagli degildi). Silme sinirdan sonra da surer. Hatasi bir kez, SABIT etiketle izlenir (adres, tutar, anahtar ya da
+          // hata iletisi gunluge GIRMEZ): silinemeyen kart 'processing' kalir (kurtarma txHash'siz karti atlar), nedeni gorunur olsun.
+          let timer
+          const deleted = (async () => {
+            try { await withStorageList(CURRENT_TRANSACTIONS, (list) => list.filter((t) => t.id !== txId)) } catch { console.warn('LCX ret: kart silinemedi') }
+          })()
+          await Promise.race([deleted, new Promise((resolve) => { timer = setTimeout(resolve, LCX_REFUSAL_DELETE_WAIT_MS) })])
+          clearTimeout(timer)
+          reject(lcxErrorBody(capRefusal || error))
+          return
+        }
         // Basari dali hata sayimindan ONCE kosar ve catch'te basari yok. Belirsiz ya da gonderim sonrasi ATS sonucu
         // (isUncountedOutcomeFailure: txHash, userOpHash, opMayHaveRun, opSuccess) ile bekleme/kilit/desteklenmeyen zincir
         // kapilari takas denemesi hatasi degil: sayilmaz. TON kodlari SWAP_UNCOUNTED_FAILURES'ta; kilit cumlesi, zincir/akis
         // kapilari ve ATS ucret beklemesi isUncountedGateFailure'da.
         if (!isUncountedOutcomeFailure(error) && !SWAP_UNCOUNTED_FAILURES.has(error?.message) && !isUncountedGateFailure(error)) countAnalyticsFailure('swap')
+        // OGRENME (spec 4.3.6): ucret tavani asimi hatanin KENDI atsFeeCeiling isaretiyle taninir (atsFeeCeilingOf toplamdir; kod yok) ve
+        // LCX takasindaysa ogrenen tabana yazilir. Isaret nesnesi oldugu gibi gecer (callGasLimit'i yardimci okur). Yanit ogrenmeyi bekler
+        // (en cok 500 ms okuma + 500 ms yazim); ogrenme hicbir durumda firlatmaz.
+        const ceiling = atsFeeCeilingOf(error)
+        if (ceiling && hasLcxQuote(message.message)) await learnLcxGasBreach(message.message, chainId, ceiling)
         // ATS: sonuc belirsiz ya da islem zincire gitmis ise kart 'error' YAZILMAZ (bkz. sendTxInternal / bridge).
         if (message.message?.atsSwap && isAtsChain(chainId)) {
           const outcome = atsSendOutcome(error)
@@ -3454,7 +3489,7 @@ async function swap(message, sender, sendResponse) {
         }
         updateTxStatus(txId, 'error', { ...txErrorFromException('SWAP_FAILED', error), chainId, amount, type: 'Swap' })
         // LCX reddi arayuze KODUYLA gider ({ error, code } + field / lcxCode); arayuz yeniden teklif ya da ret metni secer.
-        reject(error instanceof LcxExecError ? lcxErrorBody(error) : { error: error.message })
+        reject(capRefusal ? lcxErrorBody(capRefusal) : error instanceof LcxExecError ? lcxErrorBody(error) : { error: error.message })
       }
     });
     processQueue();
@@ -3516,9 +3551,77 @@ function hasLcxQuote(msg) {
   return msg?.lcxQuote !== undefined && msg?.lcxQuote !== null
 }
 
+// Takasin gonderim yolu: 'ats' (ATS paymaster), 'gasless' (token ile gaz, executeSponsored) ya da 'eoa' (duz hesap, sendLcxCalls).
+// swap()'in UC dali bu yardimcidan okunur (iki ayri kosul kopyasi surunurdu); prepareLcxSwap makerSwap'in gazsiz yolda reddi icin ayni
+// kurali kullanir. `msg` IC mesajdir (message.message): prepareLcxSwap kendi parametresini, swap() message.message'i verir; dis nesne
+// verilirse sonuc hep 'eoa' olurdu. Oncelik: ATS, sonra gazsiz (gazsiz yalniz GASLESS_CHAINS aglarinda), geri kalani duz hesap.
+function lcxSendPath(msg, chainId) {
+  if (msg?.atsSwap && isAtsChain(chainId)) return 'ats'
+  if (msg?.gasToken && isGaslessChain(chainId)) return 'gasless'
+  return 'eoa'
+}
+
+// K25: executeAtsTransfer, LCX gonderim tanimlayicili batch'in beklenen gazi aglarin islem sinirini asarsa ucretten ONCE
+// ATS_OP_ABOVE_TX_CAP ile durur (utils/atsPaymaster.js). Imzadan onceki ret ile ayni cumle: too_large_for_block. YALNIZ bu kodu eslar:
+// ATS_PREVIEW_ON_SEND ve atsFeeCeiling isareti tasiyan ucret tavani hatasi genel hata yolunda kalir. LCX teklifi olmayan takas eslenmez.
+// Gonderim SONRASI isareti tasiyan hata (txHash, userOpHash, opMayHaveRun, opSuccess: isUncountedOutcomeFailure'in ayni dort alani)
+// kodu ne olursa olsun eslenmez (K47): `code` dizgesi sunucudan da gelebilir (GaslessError.code, atsPaymaster sendOneOp'un e.code
+// kopyasi); op gonderilmis olabilecekken "hicbir sey gonderilmedi" retine donusturmek yanlis olurdu. Kapinin kendi hatasi hicbir sey
+// istenmeden firlar: isaret tasimaz. Dort alan burada AYRI yazilir: o yardimci sayim catch'lerinin kaynak pinidir (cagri sayisi sabit).
+// swap() govdesinde DEGIL burada durur: atsSendOutcome.test.js penceresi (opKind 'swap' ... basari yazimi) dar.
+function lcxTxCapRefusal(msg, error) {
+  if (!hasLcxQuote(msg) || error?.code !== ATS_OP_ABOVE_TX_CAP) return null
+  if (error.txHash || error.userOpHash || error.opMayHaveRun || error.opSuccess !== undefined) return null
+  return new LcxExecError('LCX_UNAVAILABLE', { lcxCode: 'too_large_for_block' })
+}
+
+// Imzadan once retlerde (swap() yakalayicisi) kart silme yaniti en cok bu kadar bekletir (ogrenen tabanin ayna okuma / yazim sinirlariyla
+// ayni, utils/lcx/gas.js).
+const LCX_REFUSAL_DELETE_WAIT_MS = 500
+
+// slippage_mismatch dongu kirici (utils/lcx/calls.js): yalniz SWAP'in build'ine bakar. ATS ucret teklifi (onizleme) build etmez: bu ornege
+// ne yazar ne ondan etkilenir (prepareLcxSwap tek kapi; onizleme dali build'e hic gitmez).
+const recentMismatch = createMismatchBreaker()
+
+// Ogrenen gaz tabani (utils/lcx/gas.js createLcxLearnedFloor): ucret tavani asilinca bir sonraki ONIZLEMENIN alt siniri. Bu dosya yalniz
+// tekil ornegi ve chrome.storage.session bagdastiricisini tutar; onizleme burada OKUR (prepareLcxSwap), ucret tavani asiminda swap()
+// yakalayicisi burada YAZAR (learnLcxGasBreach). Bagdastirici chrome'u HER cagrida o anda cozer: chrome.storage.session yoksa ya da
+// okunamazsa taban bellek-ici calisir ve firlatmaz (servis isciligi yeniden basladiginda ayna geri yuklenir).
+const lcxGasLearned = createLcxLearnedFloor({
+  storage: {
+    get: (k) => chrome.storage.session.get(k),
+    set: (o) => chrome.storage.session.set(o),
+  },
+})
+// bigint | null; asla firlatmaz. Anahtar lcxLearnKey (zincir|tokenIn|tokenOut); sonuc lcxGasCap(zincir) ile sinirli.
+const recallLcxLearned = (key, chainId) => lcxGasLearned.recall(key, chainId)
+
+// Ucret tavani asimi (swap() yakalayicisi, atsFeeCeilingOf(error) dolu): ogrenen tabana yazar; bir sonraki ONIZLEME (prepareLcxSwap
+// onizleme dali) bunu alt sinir olarak okur, yani ayni retle tekrar karsilasilmaz. Anahtar onizlemenin okuyucusuyla AYNI parcalardan
+// kurulur: teklifin KENDI tokenIn / tokenOut alanlari (mesajin inTokenAddress'i DEGIL: native girdide '0x0' kanonik olmayan anahtar
+// verir, remember null doner ve taban native girdide hic uygulanmazdi; K35.14). `ceiling` isaret NESNESIDIR: callGasLimit (ondalik
+// dize, Number() yapilmaz) YALNIZ burada, try icinde okunur; T20 tagCeiling'i isareti okunamayan hatayi bilerek oldugu gibi gecirir
+// (K38.4), cagri yerinde okunsaydi dis catch'te firlar, reject hic cagrilmaz ve acilir pencere yanitsiz kalirdi. remember null donerse
+// (kanonik olmayan anahtar ya da gecersiz deger) ogrenilmemistir: ne yazilir ne gunluge gecer. Hicbir durumda firlatmaz: taban yan
+// ozelliktir ve retin yerini alamaz. En kotu bekleme ayna okumasi 500 ms + yazimi 500 ms (createLcxLearnedFloor sinirlari).
+async function learnLcxGasBreach(innerMessage, chainId, ceiling) {
+  try {
+    const key = lcxLearnKey(chainId, innerMessage.lcxQuote.tokenIn, innerMessage.lcxQuote.tokenOut)
+    await lcxGasLearned.remember(key, ceiling.callGasLimit, chainId)
+  } catch {
+    /* ogrenme yan ozelliktir: yanit ve hata karti yolunu hicbir durumda bozmaz */
+  }
+}
+
 // LCX YURUTMESI (Bolum 1, Gorev 7): mesajdaki `lcxQuote` icin imzalanacak cagri listesi. swap() ve atsSwapFeeQuote() AYNI
-// fonksiyondan gecer: ucret teklifi gonderilecek op'un cagrilariyla fiyatlanir. Arka planda teklif HAFIZASI YOKTUR (servis
-// iscisi her an olebilir); baglayici olan mesajdaki teklif ile kullanicinin YAZDIGI takasin bire bir eslesmesidir.
+// fonksiyondan gecer: ucret teklifi gonderilecek op'un yer tutuculu karsiligiyla fiyatlanir (asagidaki IKI KIP). Arka planda
+// teklif HAFIZASI YOKTUR (servis iscisi her an olebilir); baglayici olan mesajdaki teklif ile kullanicinin YAZDIGI takasin bire
+// bir eslesmesidir.
+//
+// IKI KIP (L5, spec 4.4): `preview = false` GONDERIM (swap(): build + koruma, imzalanacak liste); `preview = true` ONIZLEME
+// (atsSwapFeeQuote(): /lcx/build'e HIC gitmez, yer tutuculu takasla ucret fiyatlanir). 1-4 iki kipte AYNI sirada kosar; fark yalniz
+// 5'tedir. Onizlemede build'e bagli retler (price_moved, QUOTE_EXPIRED, impact_too_high, too_large_for_block, transfer_tax,
+// slippage_mismatch, calldata uyusmazligi) onizlemede gorunmez; gonderimde (SWAP) gorunur.
 //
 // KAPALI BASARISIZ ve YEDEKSIZ: her ret bir LcxExecError'dur (utils/lcx/calls.js) ve hicbiri bugunku takas motoruna dusmez
 // (kullanici LCX fiyatini gordu). Sira:
@@ -3534,10 +3637,19 @@ function hasLcxQuote(msg) {
 //      cagiranda yapildi) ve deriveLcxRequest YERINE o kullanilir; zincirden yalniz bakiye okunur (ondaliklar satirdan / tablodan).
 //      `rwa` ile teklifin kind'i birbirinin esi olmali: rwa teklifi yalniz bu yoldan, bu yol yalniz rwa teklifiyle yurur.
 //   4. Teklif eslesmesi: uymazsa LCX_QUOTE_MISMATCH, suresi dolmussa LCX_REQUOTE -- build istenmeden.
-//   5. Build (alici ve izin sahibi HESAP adresi: buildSwapCalls ile ayni) -> routerGuard dogrulamasi (ayni `now`) -> ERC-20
-//      girdide onay hedefi (Permit2 reddedilir) -> izin ZINCIRDEN okunur ve cagri listesi kurulur. Takas cagrisinin adresi
-//      SABIT router'dir (LCX_ROUTERS); build'in `to`su yalniz dogrulanir, yansitilmaz.
-async function prepareLcxSwap({ message, account, wallet, provider, swapManager, now, rwa = null }) {
+//   5. GONDERIM (preview = false): Build (alici ve izin sahibi HESAP adresi: buildSwapCalls ile ayni) -> routerGuard dogrulamasi
+//      (inspectLcxSwapTx, ayni `now`; { minAmountOut, fn, poolHops, fallbackHops }) -> swap.gas ipucu burada ayristirilir (parseLcxGasHint;
+//      gecersizse null) -> lcxSendGas (yedek, maxTotal, tooLarge, tanimlayici) -> RET SIRASI (imzadan, ucretten ve cagri listesi
+//      kurulmadan ONCE): makerSwap + gazsiz yol = maker_unsupported, sonra tavan kurali (tooLarge, HER fn) = too_large_for_block; ikisi
+//      birden ise ilki -> ERC-20 girdide onay hedefi (Permit2 reddedilir) -> izin ZINCIRDEN okunur ve cagri listesi kurulur; swap
+//      cagrisi gerekirse `lcxGas` tasir. Takas cagrisinin adresi SABIT router'dir (LCX_ROUTERS); build'in `to`su yalniz dogrulanir,
+//      yansitilmaz. Donus { calls, minAmountOut, fn }. Yol lcxSendPath'ten okunur (message IC mesajdir).
+//      ONIZLEME (preview = true): build, koruma ve ipucu YOK. ERC-20 girdide onay hedefi tekliften (`spender`) okunur: router degilse
+//      LCX_TX_MISMATCH('approval') artik basista degil onizlemede durur. Takas cagrisi yer tutucudur ({ to: router, data: '0x',
+//      value: native girdide tutar }) ve `lcxGas.standIn` tasir (lcxPreviewGas; teklifin routeHops / usdIn'i popup'tan gelir, yalniz
+//      kullanicinin KENDI onizleme gazini boyutlar) + ogrenen taban varsa `learnedTotal`; onaylar gercektir (izin zincirden). Donus
+//      { calls, minAmountOut: null, fn: null }.
+async function prepareLcxSwap({ message, account, wallet, provider, swapManager, now, rwa = null, preview = false }) {
   const { chainId, inTokenAddress, outTokenAddress, amount, slippage, lcxQuote } = message
   const privateSigner = Boolean(await isPrivateSigner(account))
   if (privateSigner) throw new LcxExecError('LCX_UNAVAILABLE')
@@ -3577,28 +3689,67 @@ async function prepareLcxSwap({ message, account, wallet, provider, swapManager,
   }
 
   try {
+    if (preview) {
+      // ONIZLEME (L5): /lcx/build, calldata korumasi ve ipucu ayristirmasi YOK; tavan kurallari da yok (build'e bagli retler SWAP'ta).
+      const nativeIn = tokenIn === LCX_NATIVE
+      // Native girdide onay yoktur. ERC-20'de hedef tekliften okunur (build: null): router disi / Permit2 -> LCX_TX_MISMATCH('approval').
+      const target = nativeIn ? null : approvalTargetFor({ chainId, build: null, quote: { spender: lcxQuote.spender } })
+      // Anahtar teklif alanlariyla (assertLcxQuoteMatches yukarida dogruladi). recallLcxLearned bigint | null doner ve firlatmaz.
+      const learned = await recallLcxLearned(lcxLearnKey(chainId, lcxQuote.tokenIn, lcxQuote.tokenOut), chainId)
+      const lcxGas = {
+        standIn: lcxPreviewGas({ chainId, tokenIn, hops: lcxQuote.routeHops, usdIn: lcxQuote.usdIn }),
+        ...(learned ? { learnedTotal: learned } : {}),
+      }
+      // Yer tutucu takas: kodlayicilar yalniz to/value/data okur; `data: '0x'` simule EDILMEZ (estimateBatchCallGas standIn'i kullanir).
+      const calls = await buildLcxCalls({
+        provider, owner: wallet.address, tokenIn, amountIn: BigInt(amountIn), target,
+        tx: { to: LCX_ROUTERS[chainId], data: '0x', value: nativeIn ? amountIn : '0' },
+        lcxGas,
+      })
+      return { calls, minAmountOut: null, fn: null }
+    }
     // Kayma teklifinkidir (LCX'in uyguladigi; /v1/build teklifinkini ister): her turde kullanicininkinden buyuk olamaz ve
     // alt sinir kullanicinin kaymasina bagli (yukarida assertLcxQuoteMatches dogruladi).
     const build = await fetchLcxBuild({
       kind: lcxQuote.kind, quoteId: lcxQuote.quoteId, recipient: wallet.address, slippageBps: lcxQuote.slippageBps,
     })
-    const { minAmountOut } = verifyLcxSwapTx({
+    const { minAmountOut, fn, poolHops, fallbackHops } = inspectLcxSwapTx({
       chainId,
       tx: build.tx,
       expect: { tokenIn, tokenOut, amountIn: BigInt(amountIn), minOut: BigInt(lcxQuote.minOut), recipient: wallet.address },
       now,
     })
+    // Gaz ipucu (swap.gas) fetchLcxBuild'te degil BURADA ayristirilir (client.js tx'i oldugu gibi dondurur); gecersiz ipucu null (atilir,
+    // build basarili). Sayilar ve esikler YALNIZ lcxSendGas'tan gelir; chainId tam sayidir (assertLcxQuoteMatches dogruladi, build'den once).
+    const hint = parseLcxGasHint(build.tx.gas)
+    const { tooLarge, lcxGas } = lcxSendGas({ fn, poolHops, fallbackHops, hint, chainId })
+    // RET SIRASI (ikisi de approvalTargetFor'dan ve herhangi bir cagri listesi kurulmadan, yani buildLcxCalls'tan ONCE; ucret ve imza yok):
+    // (a) makerSwap gazsiz yolda desteklenmez (bundler butceyi genisletmek icin kol vermez); (b) tavan kurali HER fn icin: gonderim yedegi
+    // lcxMaxTotalGas'i asan rota tek islem olarak calismaz. Ikisi birden ise (a) kazanir.
+    if (fn === 'makerSwap' && lcxSendPath(message, chainId) === 'gasless') throw new LcxExecError('LCX_UNAVAILABLE', { lcxCode: 'maker_unsupported' })
+    if (tooLarge) throw new LcxExecError('LCX_UNAVAILABLE', { lcxCode: 'too_large_for_block' })
     // Native girdide onay yoktur; onay hedefi yalniz ERC-20 girdide sorulur.
     const target = tokenIn === LCX_NATIVE ? null : approvalTargetFor({ chainId, build, quote: { spender: lcxQuote.spender } })
+    // `gas` kodlayiciya hic ulasmaz: tx yalniz { to, data, value }.
     const calls = await buildLcxCalls({
       provider, owner: wallet.address, tokenIn, amountIn: BigInt(amountIn), target,
       tx: { to: LCX_ROUTERS[chainId], data: build.tx.data, value: build.tx.value },
+      lcxGas,
     })
-    return { calls, minAmountOut }
+    return { calls, minAmountOut, fn }
   } catch (err) {
     // LCX kaynakli her hata koduna cevrilir; digerleri (orn. izin okunamadi) oldugu gibi: ikisinde de imza yok.
-    const mapped = toLcxExecError(err)
-    if (mapped?.code === 'LCX_REQUOTE') evictQuote()
+    let mapped = toLcxExecError(err)
+    if (mapped?.code === 'LCX_REQUOTE') {
+      // Her iki dalda da: build edilemeyen teklif 18 sn'lik onbellekten yeniden sunulmasin.
+      evictQuote()
+      // Dongu kirici: AYNI takas icin 60 sn icinde IKINCI slippage_mismatch sonsuz "fiyat degisti" dongusu olmasin. Yalniz LCX'in
+      // slippage_mismatch reddi sayilir (price_moved, QUOTE_EXPIRED vb. asla); kapi && ile: baska retlerde sayaca dokunulmaz.
+      if (err instanceof LcxRefusalError && err.code === 'slippage_mismatch'
+        && recentMismatch.repeated(mismatchKey({ chainId, tokenIn, tokenOut, amountIn }), now)) {
+        mapped = new LcxExecError('LCX_UNAVAILABLE', { lcxCode: 'slippage_mismatch' })
+      }
+    }
     throw mapped ?? err
   }
 }
@@ -3607,9 +3758,24 @@ async function prepareLcxSwap({ message, account, wallet, provider, swapManager,
 // GONDERILMEZ); takas en son gider. Donus executeSwap'inki gibi { hash, waitPromise }: swap() bugunku updateTxStatus akisini
 // aynen kullanir. waitPromise'in sozlesmesi resolveWaitFailure ile ayni: revert / fiyatla yer degistirme makbuzla doner
 // (status 0 -> ONCHAIN_FAILED), iptal firlatir, belirsiz sonuc `unresolved` ile firlatir (kart hash'li 'processing' kalir).
+//
+// GAZ (spec 4.3.4, duz hesap): cagrilar plainCalls ile duz { to, value, data }'ya cevrilir, `lcxGas` ethers'a HIC ulasmaz. Takas cagrisi
+// `lcxGas` tasiyorsa ve ipucu (hint) ya da maker bayragi varsa, onay makbuzlarindan SONRA swap'tan hemen once
+// `local = await wallet.estimateGas(duzCagri)` cagrilir; ipucu ya da maker, basarisiz bir tahminin yerine GECMEZ:
+//   (a) local pozitif bigint: istek YENI nesnedir ({ ...duzCagri, gasLimit: lcxEoaGasLimit(...) }); tahmine verilen nesne degistirilmez.
+//   (b) tahmin CALL_EXCEPTION (revert) ile biter: takas imzalanmaz ve gonderilmez; sonuc BU cagrida bir islemin gonderilip
+//       gonderilmedigine baglidir (K37): (b1) hicbir sey gonderilmedi (calls.length === 1: native girdi ya da izin yetti) ->
+//       LcxExecError('LCX_UNAVAILABLE', { lcxCode: 'route_not_executable' }) (ekranlar "hicbir sey gonderilmedi" der: DOGRU);
+//       (b2) en az bir onay islemi gonderildi (calls.length > 1; onay dongusu ilk basarisiz onayda firlattigindan tahmine gelindiginde
+//       listedeki butun onaylar gonderilmis ve makbuzlari alinmistir) -> AYNI hata nesnesi sarilmadan firlar (lcxCode YOK): hata
+//       gonderim sonrasidir, ret DEGIL; kart `error` kalir ve hata sayilir ("hicbir sey gonderilmedi" demek yanlis olurdu).
+//   (c) baska hata (RPC kopmasi, zaman asimi) ya da gecersiz sonuc: `gasLimit` HIC eklenmez, ethers kendi tahminini yapar.
+// Ipucu ve maker yoksa tahmin cagrilmaz ve istek { to, value, data } aynen gider (revert'te ethers'in kendi tahmini ham hatayi firlatir).
 async function sendLcxCalls(wallet, calls) {
   const swapCall = calls[calls.length - 1]
-  for (const call of calls.slice(0, -1)) {
+  const lcxGas = swapCall.lcxGas
+  const [flatSwap] = plainCalls([swapCall])
+  for (const call of plainCalls(calls.slice(0, -1))) {
     const approveTx = await wallet.sendTransaction(call)
     let receipt
     try {
@@ -3625,7 +3791,26 @@ async function sendLcxCalls(wallet, calls) {
     if (receipt?.status === 0) throw new LcxExecError('ONCHAIN_FAILED')
     if (!receipt || receipt.status !== 1) throw new Error('Token harcama izni (Approve) başarısız oldu veya reddedildi.')
   }
-  const swapTx = await wallet.sendTransaction(swapCall)
+  let request = flatSwap
+  if (lcxGas && (lcxGas.hint !== undefined || lcxGas.maker === true)) {
+    let local
+    try {
+      local = await wallet.estimateGas(flatSwap)
+    } catch (e) {
+      // `?.`: nesne olmayan ret (null / undefined) kural (c)'ye duser, TypeError firlatip takasi sessizce durdurmaz.
+      if (e?.code === 'CALL_EXCEPTION') {
+        if (calls.length > 1) throw e
+        throw new LcxExecError('LCX_UNAVAILABLE', { lcxCode: 'route_not_executable' })
+      }
+    }
+    if (typeof local === 'bigint' && local > 0n) {
+      request = {
+        ...flatSwap,
+        gasLimit: lcxEoaGasLimit({ local, hint: lcxGas.hint ?? null, maker: lcxGas.maker === true, fallback: lcxGas.fallback, maxTotal: lcxGas.maxTotal }),
+      }
+    }
+  }
+  const swapTx = await wallet.sendTransaction(request)
   const waitPromise = swapTx.wait().catch((e) => {
     const c = classifyWaitError(e)
     if (c.kind === 'reverted' || c.kind === 'replaced') return c.receipt
@@ -3638,6 +3823,9 @@ async function sendLcxCalls(wallet, calls) {
   return { hash: swapTx.hash, waitPromise }
 }
 
+// Genel takas teklif yolunun TEK butcesi: liste + teklif (+ yeniden teklifler) bu surede biter; kendi router'imiza dusus bugunku en kotu 8 sn'den gec baslamaz.
+const QUOTE_PATH_BUDGET_MS = 8000
+
 // LCX (Liberty DEX) teklifi (Bolum 1): SWAP_QUOTE'un yeni yolu. Yanit nesnesi dondurur ya da `null` (= bugunku
 // getExpectedOutput yoluna dus). KAPALI BASARISIZ: belirsiz her durum null'dir; kullaniciya yalniz LCX'in BILINCLI
 // reddi gider.
@@ -3647,6 +3835,12 @@ async function sendLcxCalls(wallet, calls) {
 //     genel takasta (kind 'swap') no_route (rota yoksa bugunku yol denenir; stable'da rota yoklugu bir redtir).
 //   - Beklenmeyen her hata: null ve yalniz hata ADI yazilir (adres / tutar gunluge girmez). Ulasilamazlikta yalniz sebep
 //     ve (varsa) uyusmayan alanin adi yazilir; ikisi de sabit etiketlerdir.
+//   - SOGUK YOL BUTCESI (QUOTE_PATH_BUDGET_MS, 8 sn): stablecoin listesi + teklif (+ oturtma yeniden teklifleri) tek butcede biter; saat sifir
+//     tutarli erken donusten HEMEN sonra, liste cagrisindan once baslar (deriveLcxRequest'in RPC okumalari sayilmaz). Liste kalan sureyle
+//     (en cok LCX_TIMEOUT_MS.list), teklif kalan sureyle ve en az 1000 ms ile istenir; 1000 ms tabani yeniden teklif esiginin (2000 ms)
+//     altindadir: gereken yeniden teklif settle_timeout verir (kapali basarisiz, bilerek) ve yedege dusus bugunku 8 sn'den gec baslamaz.
+//   - not_a_stablecoin reddi: stablecoin listesi bayat olabilir; onbellegi silinir (evictLcxStablecoins) ve sonraki liste yeniden istenir.
+//     Ret YINE LCX_REFUSED olarak gosterilir ve etrafindan dolasilmaz (kendi router'imiza dusulmez).
 //   - Katalog hissesi (bStocks + xStocks; girdi YA DA cikti) LCX'e HIC gitmez (spec 5): bugunku yol (Pancake motoru / Hisseler
 //     sekmesi) kalir. Sunucunun use_rwa korumasi tum RWA kayitlarina bakar ve BSC bir LCX agidir; bu dal olmasa hisse
 //     teklifi LCX_REFUSED ile bitip yedege dusmezdi. lcxEligible'dan hemen sonra, hicbir istekten once. EMEKLI hisse
@@ -3668,10 +3862,18 @@ async function lcxQuoteResponse({ swapManager, chainId, inTokenAddress, outToken
     // Sifir tutari LCX reddeder; bugunku yol bu girdiyi zaten kendi bilir.
     if (BigInt(amountIn) === 0n) return null
 
+    // Butce saati burada baslar (sifir tutari erken donusten sonra, liste cagrisindan once); Date.now kuresel kalir (testler izler).
+    const pathStart = Date.now()
     // Taraflardan biri native ise lcxKindFor her durumda 'swap' dondurur: stablecoin listesi istenmez.
     const bothTokens = !isNativeAsset(tokenIn) && !isNativeAsset(tokenOut)
-    kind = lcxKindFor({ chainId, tokenIn, tokenOut, stablecoins: bothTokens ? await fetchLcxStablecoins() : new Map() })
-    const data = await fetchLcxQuote({ kind, chainId, tokenIn, tokenOut, amountIn, slippageBps })
+    const stablecoins = bothTokens
+      ? await fetchLcxStablecoins({ timeoutMs: Math.min(LCX_TIMEOUT_MS.list, QUOTE_PATH_BUDGET_MS - (Date.now() - pathStart)) })
+      : new Map()
+    kind = lcxKindFor({ chainId, tokenIn, tokenOut, stablecoins })
+    const data = await fetchLcxQuote(
+      { kind, chainId, tokenIn, tokenOut, amountIn, slippageBps },
+      { budgetMs: Math.max(QUOTE_PATH_BUDGET_MS - (Date.now() - pathStart), 1000) },
+    )
     return {
       success: true,
       // slippageBps = LCX'e GONDERILEN (kullanicinin) kayma: alt sinir ona baglanir ve LCX'in uyguladigi onu asamaz (C1, I1).
@@ -3683,6 +3885,7 @@ async function lcxQuoteResponse({ swapManager, chainId, inTokenAddress, outToken
   } catch (err) {
     if (err instanceof LcxRefusalError) {
       if (kind === 'swap' && err.code === 'no_route') return null
+      if (err.code === 'not_a_stablecoin') evictLcxStablecoins()
       return { error: err.message, code: 'LCX_REFUSED', lcxCode: err.code, lcxDetails: err.details }
     }
     if (err instanceof LcxUnavailableError) console.warn('lcx quote fallback', err.reason, err.field ?? '')
@@ -6114,9 +6317,11 @@ async function atsSwapFeeQuote(message, sender, sendResponse) {
     const swapManager = new MultiChainSwapManager(wallet.privateKey, chainId)
     // Native girdili swap ENGELLENMEZ — gerekce gonderim kolunda yazili (§06.3'un hedefi
     // native->native KOPRU rotalaridir, swap degil).
-    // LCX dali: gonderimin (swap()) kuracagi cagri listesinin AYNISI (prepareLcxSwap); ret kodlari asagidaki catch'te.
-    const { calls } = hasLcxQuote(message.message)
-      ? await prepareLcxSwap({ message: message.message, account, wallet, provider, swapManager, now: Date.now(), rwa })
+    // LCX dali: gonderimin (swap()) kuracagi cagri listesinin yer tutuculu karsiligi (prepareLcxSwap, preview: true): /lcx/build'e HIC
+    // gidilmez (build yalniz SWAP'ta ve tek kez); takas cagrisi `lcxGas.standIn` tasir. Ret kodlari asagidaki catch'te.
+    const isLcx = hasLcxQuote(message.message)
+    const { calls } = isLcx
+      ? await prepareLcxSwap({ message: message.message, account, wallet, provider, swapManager, now: Date.now(), rwa, preview: true })
       : await swapManager.buildSwapCalls(inTokenAddress, outTokenAddress, amount, slippage)
 
     // Ekran, gonderimin kuracagi callData ile AYNI soruyu sormali; ayrisirsa gosterilen
@@ -6124,7 +6329,9 @@ async function atsSwapFeeQuote(message, sender, sendResponse) {
     const quote = await quoteAtsTransfer({
       chainId, rpcUrl: found.rpc[0].url, address: wallet.address, calls, opKind: 'swap',
     })
-    sendResponse({ success: true, ...toMessageSafe(quote) })
+    // `estimated: true` YALNIZ LCX onizlemesinde ve yayilimdan SONRA yazilir (teklif alani ezemez): fiyat yer tutuculu takastan, gercek
+    // calldata'dan degil. quoteAtsTransfer'in donusu / imzasi degismez; useAtsOpFee.apply bilinmeyen anahtari yok sayar.
+    sendResponse({ success: true, ...toMessageSafe(quote), ...(isLcx ? { estimated: true } : {}) })
   } catch (e) {
     if (e instanceof LcxExecError) return sendResponse({ success: false, ...lcxErrorBody(e) })
     sendResponse({ success: false, error: e.message, code: e.code, httpStatus: e.status })

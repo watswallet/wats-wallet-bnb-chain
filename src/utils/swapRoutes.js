@@ -139,6 +139,10 @@ export function v3PriceImpact({ inSmall, outSmall, inLarge, outLarge }) {
 // Iki konvansiyon ayni isimde dolasiyordu; birim artik adin icinde.
 export const MAX_PRICE_IMPACT_PERCENT = 5
 
+// LCX /v1/build fiyat etkisi %15 ve uzerindeki teklifi reddeder (impact_too_high; LCX hata tablosu: "%15 ya da daha fazla"). Takas ekraninin
+// basmadan once uyarisi icin: MAX_PRICE_IMPACT_PERCENT'ten (onay kutusu, %5) AYRI bir esiktir. Yalniz UYARI: dugme kilitlenmez.
+export const LCX_BUILD_IMPACT_LIMIT_PERCENT = 15
+
 // priceImpact arayuze STRING olarak geciyor ve degeri 'N/A%' olabiliyor.
 // Number('N/A%') NaN verir, NaN > esik ise DAIMA false - yani olculememis bir
 // etki sessizce "guvenli" sayilirdi. Acik null, cagirani karar vermeye zorlar.

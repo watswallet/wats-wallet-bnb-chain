@@ -1552,7 +1552,10 @@
       "UNREF_PRICE_OFF": "Harga pool dan harga pasar tidak cocok saat ini. Coba jumlah yang lebih kecil atau coba lagi nanti.",
       "UNREF_COST": "Total biaya transaksi ini terlalu tinggi. Coba jumlah yang lebih kecil.",
       "UNREF_BUY_PAUSED": "Pembelian saham ini sedang dijeda. Penjualan tetap berjalan.",
-      "UNREF_ACK": "Baca dan setujui pemberitahuan terlebih dahulu."
+      "UNREF_ACK": "Baca dan setujui pemberitahuan terlebih dahulu.",
+      "OFF_REFERENCE": "Saham ini saat ini diperdagangkan jauh di bawah harga acuannya, sehingga transaksi dihentikan.",
+      "PRICING_UNRELIABLE": "Harga saham ini saat ini tidak dapat dipercaya. Coba lagi dalam beberapa menit.",
+      "PREPARE_REFUSED": "Transaksi tidak dapat disiapkan. Tidak ada yang dikirim. Coba lagi atau ubah jumlahnya."
     }
   },
   "atsSale": {
@@ -1609,14 +1612,21 @@
     "unsupportedChainDesc": "Fitur tukar tidak tersedia di jaringan ini. Beralihlah ke jaringan yang didukung untuk melanjutkan.",
     "quoteFailed": "Penawaran harga tidak dapat diambil",
     "quoteFailedDesc": "Permintaan penawaran harga gagal. Periksa koneksi Anda dan coba lagi.",
-    "poweredByLcx": "Didukung oleh LCX DEX",
+    "poweredByLcx": "Didukung oleh LCX Liberty DEX",
     "lcx": {
       "belowTolerance": "Penukaran ini saat ini jauh dari harga wajar. Coba jumlah yang lebih kecil.",
-      "offPeg": "Koin yang akan Anda terima saat ini menyimpang jauh dari 1 dolar; penukaran dihentikan.",
+      "offPeg": "Koin yang akan Anda terima saat ini diperdagangkan jauh dari nilai yang seharusnya dipertahankannya, sehingga penukaran dihentikan.",
       "insufficientLiquidity": "Likuiditas tidak cukup untuk jumlah ini. Anda dapat mencoba hingga {max}.",
       "noReferenceRate": "Saat ini tidak ada kurs yang andal. Coba lagi sebentar lagi.",
       "excluded": "Koin ini tidak dapat ditukar saat ini.",
       "useStocks": "Ini adalah token saham. Anda dapat membeli dan menjualnya di tab Saham.",
+      "impactTooHigh": "Jumlah ini akan menggeser harga terlalu jauh. Coba jumlah yang lebih kecil.",
+      "tooLargeForBlock": "Penukaran ini terlalu besar untuk dijalankan sebagai satu transaksi. Coba jumlah yang lebih kecil.",
+      "transferRestricted": "Token ini mengambil sebagian dari setiap transfer atau memblokirnya, sehingga tidak dapat ditukar di sini.",
+      "pricingUnreliable": "Harga pasangan ini saat ini tidak dapat dipercaya. Coba lagi dalam beberapa menit.",
+      "notAStablecoin": "Kedua koin ini saat ini tidak dapat ditukar sebagai stablecoin. Coba lagi sebentar lagi.",
+      "offReference": "Token ini saat ini diperdagangkan jauh di bawah harga yang seharusnya diikutinya, sehingga penukaran dihentikan.",
+      "refused": "Layanan penukaran tidak dapat menyiapkan penukaran ini. Tidak ada yang dikirim. Coba lagi atau ubah jumlahnya.",
       "unavailable": "Layanan penukaran saat ini tidak merespons. Coba lagi sebentar lagi.",
       "requoted": "Harga berubah dan penawaran harga baru ditampilkan. Harap konfirmasi lagi.",
       "txMismatch": "Transaksi yang disiapkan tidak cocok dengan penawaran harga, sehingga tidak dikirim demi keamanan Anda."
@@ -2188,7 +2198,7 @@
     "sub": {
       "bstocks": "Binance · {network} · tukar via pool",
       "xstocks": "Backed · {network} · berbasis pesanan",
-      "lcx": "Saham tokenisasi melalui LCX"
+      "lcx": "Saham tokenisasi melalui LCX Liberty DEX"
     },
     "diffLink": "Apa bedanya?",
     "diff": {

@@ -108,6 +108,43 @@ describe('swap hata sayimi', () => {
         expect(g.match(/countAnalyticsFailure\(/g).length).toBe(1)
     })
 
+    // T13 (spec 4.4.4): imzadan once ret hayalet kart birakmaz ve sayilmaz. Yerlesim kilitlenir: bayrak kuyruk gorevinde try'dan ONCE
+    // (let try icinde olsaydi catch ReferenceError atar ve acilir pencere yanitsiz kalirdi); prepareLcxSwap donunce true (gonderim
+    // yollarindan once); erken donus dali sayimdan ONCE (sayim satiri ve isUncountedOutcomeFailure kullanimlari degismez).
+    it('swap: let lcxPrepared ilk try dan ONCE; lcxPrepared = true prepareLcxSwap dan sonra, gonderim yollarindan once', () => {
+        const g = govde('swap')
+        const kuyruk = g.indexOf('transactionQueue.push(')
+        const bildirim = g.indexOf('let lcxPrepared = false')
+        expect(kuyruk).toBeGreaterThan(-1)
+        expect(bildirim).toBeGreaterThan(kuyruk)
+        expect(bildirim).toBeLessThan(g.indexOf('try {'))
+        const hazir = g.indexOf('lcxPrepared = true')
+        expect(hazir).toBeGreaterThan(g.indexOf('await prepareLcxSwap('))
+        expect(hazir).toBeLessThan(g.indexOf('sendLcxCalls('))
+        expect(hazir).toBeLessThan(g.indexOf('executeAtsTransfer('))
+        expect(g.match(/let lcxPrepared/g)).toHaveLength(1)
+        expect(g.match(/lcxPrepared = true/g)).toHaveLength(1)
+    })
+
+    it('swap catch: erken donus dali (capRefusal !== null ya da hazirlik donmeden LcxExecError) sayimdan ONCE; dal karti siler, capRefusal || error ile reddeder, doner', () => {
+        const g = govde('swap')
+        const catchAt = g.indexOf('} catch (error)')
+        const sayim = g.indexOf('countAnalyticsFailure(')
+        const capTanim = g.indexOf('const capRefusal')
+        const dalTanim = g.indexOf('const refusedBeforeSend')
+        expect(capTanim).toBeGreaterThan(catchAt)
+        expect(capTanim).toBeLessThan(sayim)
+        expect(dalTanim).toBeGreaterThan(capTanim)
+        expect(g.indexOf('refusedBeforeSend')).toBeLessThan(sayim)
+        const tanim = g.slice(dalTanim, g.indexOf('\n', dalTanim))
+        expect(tanim).toContain('capRefusal !== null')
+        expect(tanim).toContain('hasLcxQuote(message.message) && !lcxPrepared && error instanceof LcxExecError')
+        const dal = g.slice(dalTanim, sayim)
+        expect(dal).toContain('withStorageList(CURRENT_TRANSACTIONS')
+        expect(dal).toContain('capRefusal || error')
+        expect(dal).toMatch(/\breturn\b/)
+    })
+
     it('SWAP_UNCOUNTED_FAILURES TON kodlarini ve Unsupported chain mesajini tasir', () => {
         expect(src).toContain("const SWAP_UNCOUNTED_FAILURES = new Set([...TON_UNCOUNTED_FAILURES, 'Unsupported chain'])")
     })

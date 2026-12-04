@@ -14,6 +14,7 @@ import { GPV2_VAULT_RELAYER, PAY_TOKENS } from './config'
 import * as quoteStoreFns from './quoteStore'
 import { blokGovdesi, yorumsuz } from '../../test-utils/kaynakTarama'
 import { allowAllGate, denyAllGate } from '../../test-utils/stockGateFixtures'
+import { assertQuoteWithinApproval } from '../atsPaymaster'
 
 const OWNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
 const OTHER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
@@ -335,6 +336,20 @@ describe('createCowApprove.execute', () => {
     const r = await k.svc.execute({ quoteId: QUOTE_ID, activeAddress: OWNER, quoted: {}, getSigner: k.getSigner })
     expect(r).toEqual({ success: false, code: 'UNKNOWN', atsCode: 'ATS_SEND_FAILED' })
     expect(JSON.stringify(r)).not.toMatch(/gizli|SECRET/)
+    expect(k.chain.readAllowance).toHaveBeenCalledTimes(1)
+  })
+
+  // K34.1: ucret tavani asimi (atsPaymaster.assertQuoteWithinApproval'in GERCEK hatasi) kodsuzdur; cevap T7 ONCESI gibi yalniz UNKNOWN.
+  // T7'nin `code`'u cevaba `atsCode: 'ATS_FEE_ABOVE_APPROVAL'` ekleyip ekranda "gecici, yenile" kartini cikarmisti.
+  it('ucret tavani asimi (gercek hata) -> yalniz UNKNOWN, atsCode YOK (T7 oncesi cevap)', async () => {
+    const tavanHatasi = () => { try { assertQuoteWithinApproval({ freshFee: 2, approvedFee: 1 }) } catch (e) { return e } }
+    const k = await kur({
+      allowances: [0n],
+      atsExecuteImpl: async () => { throw tavanHatasi() },
+    })
+    const r = await k.svc.execute({ quoteId: QUOTE_ID, activeAddress: OWNER, quoted: {}, getSigner: k.getSigner })
+    expect(r).toEqual({ success: false, code: 'UNKNOWN' })
+    expect('atsCode' in r).toBe(false)
     expect(k.chain.readAllowance).toHaveBeenCalledTimes(1)
   })
 

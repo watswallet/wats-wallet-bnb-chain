@@ -1552,7 +1552,10 @@
       "UNREF_PRICE_OFF": "The pool price and the market price don't match right now. Try a smaller amount, or try again later.",
       "UNREF_COST": "The total cost of this trade is too high. Try a smaller amount.",
       "UNREF_BUY_PAUSED": "Buying this stock is paused right now. Selling still works.",
-      "UNREF_ACK": "Read and accept the notice first."
+      "UNREF_ACK": "Read and accept the notice first.",
+      "OFF_REFERENCE": "This stock is trading well below its reference price right now, so the trade was stopped.",
+      "PRICING_UNRELIABLE": "The price of this stock cannot be trusted right now. Try again in a few minutes.",
+      "PREPARE_REFUSED": "The trade could not be prepared. Nothing was sent. Try again or change the amount."
     }
   },
   "atsSale": {
@@ -1609,14 +1612,21 @@
     "unsupportedChainDesc": "Swap is not available on this network. Switch to a supported network to continue.",
     "quoteFailed": "Quote could not be fetched",
     "quoteFailedDesc": "The quote request failed. Check your connection and try again.",
-    "poweredByLcx": "Powered by LCX DEX",
+    "poweredByLcx": "Powered by LCX Liberty DEX",
     "lcx": {
       "belowTolerance": "This swap is currently far from a fair price. Try a smaller amount.",
-      "offPeg": "The coin you would receive has moved well away from 1 US dollar right now; the swap was stopped.",
+      "offPeg": "The coin you would receive is trading well away from the value it is meant to hold, so the swap was stopped.",
       "insufficientLiquidity": "There is not enough liquidity for this amount. You can try up to {max}.",
       "noReferenceRate": "There is no reliable rate right now. Try again in a moment.",
       "excluded": "This coin cannot be swapped right now.",
       "useStocks": "This is a stock token. You can buy and sell it from the Stocks tab.",
+      "impactTooHigh": "This amount would move the price too much. Try a smaller amount.",
+      "tooLargeForBlock": "This swap is too big to run as one transaction. Try a smaller amount.",
+      "transferRestricted": "This token takes a cut of every transfer or blocks it, so it cannot be swapped here.",
+      "pricingUnreliable": "The price of this pair cannot be trusted right now. Try again in a few minutes.",
+      "notAStablecoin": "These two coins cannot be swapped as stablecoins right now. Try again in a moment.",
+      "offReference": "This token is trading well below the price it is meant to track right now, so the swap was stopped.",
+      "refused": "The swap service could not prepare this swap. Nothing was sent. Try again or change the amount.",
       "unavailable": "The swap service is not responding right now. Try again in a moment.",
       "requoted": "The price changed and a new quote is shown. Please confirm again.",
       "txMismatch": "The prepared transaction did not match the quote, so it was not sent for your safety."
@@ -2188,7 +2198,7 @@
     "sub": {
       "bstocks": "Binance · {network} · pool swap",
       "xstocks": "Backed · {network} · order-based",
-      "lcx": "Tokenized stock via LCX"
+      "lcx": "Tokenized stock via LCX Liberty DEX"
     },
     "diffLink": "What's the difference?",
     "diff": {

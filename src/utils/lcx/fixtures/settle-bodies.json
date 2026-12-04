@@ -1,0 +1,1812 @@
+{
+  "_origin": "anla/probe-b/raw/ (18 dosya: 014, 017, 050, 053, 067, 070, 072, 075, 091, 094, 096, 099, 104, 115, 210, 213, 251, 254); LCX cevaplari, kayit 2026-12-01; LCX'e yeni istek yok. Sanitize: yalniz response { data, success } kalir; request/label/ms/error atildi; hop logo adresleri (tokenInLogo, tokenOutLogo) atildi.",
+  "_files": {
+    "104": "anla/probe-b/raw/104-rwa-NVDAC-sell-requote-s85.json",
+    "115": "anla/probe-b/raw/115-rwa-HIMSC-unref-buy-quote-s200.json",
+    "210": "anla/probe-b/raw/210-stable-eur-8453-quote-s50.json",
+    "213": "anla/probe-b/raw/213-stable-eur-8453-requote-s48.json",
+    "251": "anla/probe-b/raw/251-rwa-SLVON-56-buy-quote-s50.json",
+    "254": "anla/probe-b/raw/254-rwa-SLVON-56-buy-requote-s43.json",
+    "014": "anla/probe-b/raw/014-stable-8453-quote-s100.json",
+    "017": "anla/probe-b/raw/017-stable-8453-requote-s69.json",
+    "050": "anla/probe-b/raw/050-stable-1-quote-s100.json",
+    "053": "anla/probe-b/raw/053-stable-1-requote-s58.json",
+    "067": "anla/probe-b/raw/067-rwa-NVDAC-buy-quote-s100.json",
+    "070": "anla/probe-b/raw/070-rwa-NVDAC-buy-requote-s98.json",
+    "072": "anla/probe-b/raw/072-rwa-NVDAC-buy-quote-s300.json",
+    "075": "anla/probe-b/raw/075-rwa-NVDAC-buy-requote-s99.json",
+    "091": "anla/probe-b/raw/091-rwa-NVDAC-sell-quote-s100.json",
+    "094": "anla/probe-b/raw/094-rwa-NVDAC-sell-requote-s91.json",
+    "096": "anla/probe-b/raw/096-rwa-NVDAC-sell-quote-s300.json",
+    "099": "anla/probe-b/raw/099-rwa-NVDAC-sell-requote-s88.json"
+  },
+  "bodies": {
+    "104": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618871,
+          "chainId": 8453,
+          "createdAt": 1796114152,
+          "expiresAt": 1796114272,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "99851749",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.0015283268029454191,
+          "input": {
+            "amount": "65435680",
+            "decimals": 8,
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "99851749",
+            "decimals": 6,
+            "minimumAmount": "99003009",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "priceImpactPct": 0.04,
+          "quoteId": "q_4384793d6752f6c24397d370a2d28af9",
+          "routes": [
+            {
+              "amountIn": "65435680",
+              "amountOut": "99851749",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+                  "poolId": null,
+                  "tokenIn": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenInDecimals": 8,
+                  "tokenInSymbol": "NVDAc",
+                  "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDC"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 85,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 99.89167950820064,
+          "usdValueOut": 99.851749,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "98993265",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "99003009",
+          "named": false,
+          "refDeviationBps": -14.15,
+          "referenceIn": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "referenceOut": null,
+          "slippageBps": 85
+        }
+      },
+      "success": true
+    },
+    "115": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64619168,
+          "chainId": 8453,
+          "createdAt": 1796114212,
+          "expiresAt": 1796114332,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "642020347",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xB20000000000000000000043a599976181Bcf336",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.0015283268038270767,
+          "input": {
+            "amount": "100000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "642020347",
+            "decimals": 8,
+            "minimumAmount": "629179940",
+            "token": "0xB20000000000000000000043a599976181Bcf336"
+          },
+          "priceImpactPct": 0.053,
+          "quoteId": "q_c258d38888d11ad58c80dbc503abce55",
+          "routes": [
+            {
+              "amountIn": "100000000",
+              "amountOut": "642020347",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0x41D7793FAa4Ca181B6f021423fF3F9015C00b2ff",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xB20000000000000000000043a599976181Bcf336",
+                  "tokenOutDecimals": 8,
+                  "tokenOutSymbol": "HIMSc"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 200,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 100,
+          "usdValueOut": 99.94705983171455,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "Hims & Hers Health, Inc. (Coinbase Tokenized Stock)",
+            "symbol": "HIMSC",
+            "underlying": "HIMS"
+          },
+          "marketOpen": false,
+          "maxRefDeviationBps": null,
+          "minOut": "629179940",
+          "named": false,
+          "refDeviationBps": null,
+          "referenceIn": null,
+          "referenceOut": null,
+          "slippageBps": 200
+        }
+      },
+      "success": true
+    },
+    "210": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64620764,
+          "chainId": 8453,
+          "createdAt": 1796114535,
+          "expiresAt": 1796114655,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "916084616",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.001528326804619749,
+          "input": {
+            "amount": "1000000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "916084616",
+            "decimals": 6,
+            "minimumAmount": "911504192",
+            "token": "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42"
+          },
+          "priceImpactPct": 0.018,
+          "quoteId": "q_de020d8acf16875a33d81c10577ae3fa",
+          "routes": [
+            {
+              "amountIn": "1000000000",
+              "amountOut": "916084616",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0x6eaEc4F69c92BD16a4B018Ceb6FE7A446A113598",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "EURC"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 50,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 1000,
+          "usdValueOut": 999.8225546134752,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "stablecoin": {
+          "anchor": "USD/EUR reference rate",
+          "currencyIn": "USD",
+          "currencyOut": "EUR",
+          "floorOut": "911665963",
+          "maxParDeviationBps": 50,
+          "minOut": "911687409",
+          "named": false,
+          "offPegChecked": true,
+          "parDeviationBps": -1.77,
+          "slippageBps": 48
+        }
+      },
+      "success": true
+    },
+    "213": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64620798,
+          "chainId": 8453,
+          "createdAt": 1796114537,
+          "expiresAt": 1796114657,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "916084616",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.001528326804619749,
+          "input": {
+            "amount": "1000000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "916084616",
+            "decimals": 6,
+            "minimumAmount": "911687409",
+            "token": "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42"
+          },
+          "priceImpactPct": 0.018,
+          "quoteId": "q_78b907cc7c377b2da02cad72126fad49",
+          "routes": [
+            {
+              "amountIn": "1000000000",
+              "amountOut": "916084616",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0x6eaEc4F69c92BD16a4B018Ceb6FE7A446A113598",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "EURC"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 48,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 1000,
+          "usdValueOut": 999.8225546134752,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "stablecoin": {
+          "anchor": "USD/EUR reference rate",
+          "currencyIn": "USD",
+          "currencyOut": "EUR",
+          "floorOut": "911665963",
+          "maxParDeviationBps": 50,
+          "minOut": "911687409",
+          "named": false,
+          "offPegChecked": true,
+          "parDeviationBps": -1.77,
+          "slippageBps": 48
+        }
+      },
+      "success": true
+    },
+    "251": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 136776581,
+          "chainId": 56,
+          "createdAt": 1796114800,
+          "expiresAt": 1796114920,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "2515259863533968106",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B",
+            "usd": 0
+          },
+          "gasEstimateWei": "22500000000000",
+          "gasFeeUSD": 0.01265577375200156,
+          "input": {
+            "amount": "100000000000000000000",
+            "decimals": 18,
+            "token": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "2515259863533968106",
+            "decimals": 18,
+            "minimumAmount": "2502683564216298265",
+            "token": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B"
+          },
+          "priceImpactPct": 1.336,
+          "quoteId": "q_72a222edffd588b23d49b7c325d83eaa",
+          "routes": [
+            {
+              "amountIn": "80000000000000000000",
+              "amountOut": "2012112804725849985",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "uniswap-v3",
+                  "family": "univ3",
+                  "pool": "0x3127Aa62B75a3554D96f863e10c41A5e77971B44",
+                  "poolId": null,
+                  "tokenIn": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+                  "tokenInDecimals": 18,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B",
+                  "tokenOutDecimals": 18,
+                  "tokenOutSymbol": "SLVon"
+                }
+              ]
+            },
+            {
+              "amountIn": "20000000000000000000",
+              "amountOut": "503147058808118121",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "lista-v3",
+                  "family": "univ3",
+                  "pool": "0x46eE2C5F2b9De7C6e08Ffe3Bde8Dd88A46D6f568",
+                  "poolId": null,
+                  "tokenIn": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+                  "tokenInDecimals": 18,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
+                  "tokenOutDecimals": 18,
+                  "tokenOutSymbol": "USDT"
+                },
+                {
+                  "conditional": false,
+                  "dex": "pancakeswap-v3",
+                  "family": "univ3",
+                  "pool": "0x7Fb06E60482B58059dA3139B3b155AfAeB5bb0a9",
+                  "poolId": null,
+                  "tokenIn": "0x55d398326f99059fF775485246999027B3197955",
+                  "tokenInDecimals": 18,
+                  "tokenInSymbol": "USDT",
+                  "tokenOut": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B",
+                  "tokenOutDecimals": 18,
+                  "tokenOutSymbol": "SLVon"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 50,
+          "spender": "0x0000000000654902B6Ed6cC240cc81CB4c4a3dff",
+          "stale": false,
+          "usdValueIn": 100,
+          "usdValueOut": 98.66366583033202,
+          "venues": [
+            "lista-v3",
+            "pancakeswap-v3",
+            "uniswap-v3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "metals",
+            "issuer": "Ondo",
+            "name": "iShares Silver Trust (Ondo Tokenized Stock)",
+            "symbol": "SLVON",
+            "underlying": "SLV"
+          },
+          "floorOut": "2504205862438857728",
+          "marketOpen": null,
+          "maxRefDeviationBps": 100,
+          "minOut": "2504444246120772043",
+          "named": false,
+          "refDeviationBps": -56.3,
+          "referenceIn": null,
+          "referenceOut": {
+            "source": "Chainlink Robinhood SLV / USD, Robinhood's multiplier taken out on Robinhood Chain",
+            "updatedAt": 1796111404,
+            "usd": 39.53349103
+          },
+          "slippageBps": 43
+        }
+      },
+      "success": true
+    },
+    "254": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 136776581,
+          "chainId": 56,
+          "createdAt": 1796114802,
+          "expiresAt": 1796114922,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "2515259863533968106",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B",
+            "usd": 0
+          },
+          "gasEstimateWei": "22500000000000",
+          "gasFeeUSD": 0.01265577375200156,
+          "input": {
+            "amount": "100000000000000000000",
+            "decimals": 18,
+            "token": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "2515259863533968106",
+            "decimals": 18,
+            "minimumAmount": "2504444246120772043",
+            "token": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B"
+          },
+          "priceImpactPct": 1.336,
+          "quoteId": "q_2700af33460cfd29582d43ac501c6c69",
+          "routes": [
+            {
+              "amountIn": "80000000000000000000",
+              "amountOut": "2012112804725849985",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "uniswap-v3",
+                  "family": "univ3",
+                  "pool": "0x3127Aa62B75a3554D96f863e10c41A5e77971B44",
+                  "poolId": null,
+                  "tokenIn": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+                  "tokenInDecimals": 18,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B",
+                  "tokenOutDecimals": 18,
+                  "tokenOutSymbol": "SLVon"
+                }
+              ]
+            },
+            {
+              "amountIn": "20000000000000000000",
+              "amountOut": "503147058808118121",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "lista-v3",
+                  "family": "univ3",
+                  "pool": "0x46eE2C5F2b9De7C6e08Ffe3Bde8Dd88A46D6f568",
+                  "poolId": null,
+                  "tokenIn": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+                  "tokenInDecimals": 18,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
+                  "tokenOutDecimals": 18,
+                  "tokenOutSymbol": "USDT"
+                },
+                {
+                  "conditional": false,
+                  "dex": "pancakeswap-v3",
+                  "family": "univ3",
+                  "pool": "0x7Fb06E60482B58059dA3139B3b155AfAeB5bb0a9",
+                  "poolId": null,
+                  "tokenIn": "0x55d398326f99059fF775485246999027B3197955",
+                  "tokenInDecimals": 18,
+                  "tokenInSymbol": "USDT",
+                  "tokenOut": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B",
+                  "tokenOutDecimals": 18,
+                  "tokenOutSymbol": "SLVon"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 43,
+          "spender": "0x0000000000654902B6Ed6cC240cc81CB4c4a3dff",
+          "stale": false,
+          "usdValueIn": 100,
+          "usdValueOut": 98.66366583033202,
+          "venues": [
+            "lista-v3",
+            "pancakeswap-v3",
+            "uniswap-v3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "metals",
+            "issuer": "Ondo",
+            "name": "iShares Silver Trust (Ondo Tokenized Stock)",
+            "symbol": "SLVON",
+            "underlying": "SLV"
+          },
+          "floorOut": "2504205862438857728",
+          "marketOpen": null,
+          "maxRefDeviationBps": 100,
+          "minOut": "2504444246120772043",
+          "named": false,
+          "refDeviationBps": -56.3,
+          "referenceIn": null,
+          "referenceOut": {
+            "source": "Chainlink Robinhood SLV / USD, Robinhood's multiplier taken out on Robinhood Chain",
+            "updatedAt": 1796111404,
+            "usd": 39.53349103
+          },
+          "slippageBps": 43
+        }
+      },
+      "success": true
+    },
+    "014": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618124,
+          "chainId": 8453,
+          "createdAt": 1796114004,
+          "expiresAt": 1796114124,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "1001916912",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.0015283268013525245,
+          "input": {
+            "amount": "1000000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "1001916912",
+            "decimals": 6,
+            "minimumAmount": "991897742",
+            "token": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2"
+          },
+          "priceImpactPct": -0.192,
+          "quoteId": "q_ca8c64667f4c819334b4a92f847b50c2",
+          "routes": [
+            {
+              "amountIn": "1000000000",
+              "amountOut": "1001916912",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xD448990883e3Bf9cDD8ebCA368A3ECF9D629aAf7",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDT"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 100,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 1000,
+          "usdValueOut": 1001.916912,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "stablecoin": {
+          "anchor": "USD par",
+          "currencyIn": "USD",
+          "currencyOut": "USD",
+          "floorOut": "995000000",
+          "maxParDeviationBps": 50,
+          "minOut": "995003685",
+          "named": false,
+          "offPegChecked": true,
+          "parDeviationBps": 19.17,
+          "slippageBps": 69
+        }
+      },
+      "success": true
+    },
+    "017": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618139,
+          "chainId": 8453,
+          "createdAt": 1796114006,
+          "expiresAt": 1796114126,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "1001916912",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.0015283268013525245,
+          "input": {
+            "amount": "1000000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "1001916912",
+            "decimals": 6,
+            "minimumAmount": "995003685",
+            "token": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2"
+          },
+          "priceImpactPct": -0.192,
+          "quoteId": "q_e9e22875789c80eb2b213dea2f6517a0",
+          "routes": [
+            {
+              "amountIn": "1000000000",
+              "amountOut": "1001916912",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xD448990883e3Bf9cDD8ebCA368A3ECF9D629aAf7",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDT"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 69,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 1000,
+          "usdValueOut": 1001.916912,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "stablecoin": {
+          "anchor": "USD par",
+          "currencyIn": "USD",
+          "currencyOut": "USD",
+          "floorOut": "995000000",
+          "maxParDeviationBps": 50,
+          "minOut": "995003685",
+          "named": false,
+          "offPegChecked": true,
+          "parDeviationBps": 19.17,
+          "slippageBps": 69
+        }
+      },
+      "success": true
+    },
+    "050": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 26534099,
+          "chainId": 1,
+          "createdAt": 1796114055,
+          "expiresAt": 1796114175,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "1000884257",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+            "usd": 0
+          },
+          "gasEstimateWei": "16434016380000",
+          "gasFeeUSD": 0.027903884814851884,
+          "input": {
+            "amount": "1000000000",
+            "decimals": 6,
+            "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "1000884257",
+            "decimals": 6,
+            "minimumAmount": "990875414",
+            "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+          },
+          "priceImpactPct": -0.088,
+          "quoteId": "q_ee7c8565a118d88ccf8b3434f7ba3b73",
+          "routes": [
+            {
+              "amountIn": "1000000000",
+              "amountOut": "1000884257",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "lista-v3",
+                  "family": "univ3",
+                  "pool": "0xdCF7612fcA2093a607e797238f47f804eCa25728",
+                  "poolId": null,
+                  "tokenIn": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDT"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 100,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 1000,
+          "usdValueOut": 1000.884257,
+          "venues": [
+            "lista-v3"
+          ]
+        },
+        "stablecoin": {
+          "anchor": "USD par",
+          "currencyIn": "USD",
+          "currencyOut": "USD",
+          "floorOut": "995000000",
+          "maxParDeviationBps": 50,
+          "minOut": "995079128",
+          "named": false,
+          "offPegChecked": true,
+          "parDeviationBps": 8.84,
+          "slippageBps": 58
+        }
+      },
+      "success": true
+    },
+    "053": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 26534099,
+          "chainId": 1,
+          "createdAt": 1796114057,
+          "expiresAt": 1796114177,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "1000884257",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+            "usd": 0
+          },
+          "gasEstimateWei": "16434016380000",
+          "gasFeeUSD": 0.027903884814851884,
+          "input": {
+            "amount": "1000000000",
+            "decimals": 6,
+            "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "1000884257",
+            "decimals": 6,
+            "minimumAmount": "995079128",
+            "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+          },
+          "priceImpactPct": -0.088,
+          "quoteId": "q_ea9cbf01947f006fac0ac44e37421a68",
+          "routes": [
+            {
+              "amountIn": "1000000000",
+              "amountOut": "1000884257",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "lista-v3",
+                  "family": "univ3",
+                  "pool": "0xdCF7612fcA2093a607e797238f47f804eCa25728",
+                  "poolId": null,
+                  "tokenIn": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDT"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 58,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 1000,
+          "usdValueOut": 1000.884257,
+          "venues": [
+            "lista-v3"
+          ]
+        },
+        "stablecoin": {
+          "anchor": "USD par",
+          "currencyIn": "USD",
+          "currencyOut": "USD",
+          "floorOut": "995000000",
+          "maxParDeviationBps": 50,
+          "minOut": "995079128",
+          "named": false,
+          "offPegChecked": true,
+          "parDeviationBps": 8.84,
+          "slippageBps": 58
+        }
+      },
+      "success": true
+    },
+    "067": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618658,
+          "chainId": 8453,
+          "createdAt": 1796114109,
+          "expiresAt": 1796114229,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "65427360",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.00152832680252528,
+          "input": {
+            "amount": "100000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "65427360",
+            "decimals": 8,
+            "minimumAmount": "64773086",
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "priceImpactPct": 0.04,
+          "quoteId": "q_d9122a396f40e252aec5da57d9ce7d24",
+          "routes": [
+            {
+              "amountIn": "100000000",
+              "amountOut": "65427360",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenOutDecimals": 8,
+                  "tokenOutSymbol": "NVDAc"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 100,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 100,
+          "usdValueOut": 99.9600223039744,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "64785730",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "64786171",
+          "named": false,
+          "refDeviationBps": -1.95,
+          "referenceIn": null,
+          "referenceOut": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "slippageBps": 98
+        }
+      },
+      "success": true
+    },
+    "070": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618658,
+          "chainId": 8453,
+          "createdAt": 1796114111,
+          "expiresAt": 1796114231,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "65436553",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.00152832680252528,
+          "input": {
+            "amount": "100000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "65436553",
+            "decimals": 8,
+            "minimumAmount": "64795274",
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "priceImpactPct": 0.026,
+          "quoteId": "q_71b03f9de0c834ffb5b767004addede9",
+          "routes": [
+            {
+              "amountIn": "100000000",
+              "amountOut": "65436553",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenOutDecimals": 8,
+                  "tokenOutSymbol": "NVDAc"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 98,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 100,
+          "usdValueOut": 99.97406738366338,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "64785730",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "64795274",
+          "named": false,
+          "refDeviationBps": -0.55,
+          "referenceIn": null,
+          "referenceOut": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "slippageBps": 98
+        }
+      },
+      "success": true
+    },
+    "072": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618679,
+          "chainId": 8453,
+          "createdAt": 1796114113,
+          "expiresAt": 1796114233,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "65436553",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.00152832680252528,
+          "input": {
+            "amount": "100000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "65436553",
+            "decimals": 8,
+            "minimumAmount": "63473456",
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "priceImpactPct": 0.04,
+          "quoteId": "q_fafe97747b46cc76e0de624dbbbf73f7",
+          "routes": [
+            {
+              "amountIn": "100000000",
+              "amountOut": "65436553",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenOutDecimals": 8,
+                  "tokenOutSymbol": "NVDAc"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 300,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 100,
+          "usdValueOut": 99.96002321411844,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "64785730",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "64788731",
+          "named": false,
+          "refDeviationBps": -0.55,
+          "referenceIn": null,
+          "referenceOut": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "slippageBps": 99
+        }
+      },
+      "success": true
+    },
+    "075": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618679,
+          "chainId": 8453,
+          "createdAt": 1796114115,
+          "expiresAt": 1796114235,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "65436553",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C",
+            "usd": 0
+          },
+          "gasEstimateWei": "900062550000",
+          "gasFeeUSD": 0.0015284330212380554,
+          "input": {
+            "amount": "100000000",
+            "decimals": 6,
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "65436553",
+            "decimals": 8,
+            "minimumAmount": "64788731",
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "priceImpactPct": 0.04,
+          "quoteId": "q_bd62fb4a351bd3cabf1e92315c12bebc",
+          "routes": [
+            {
+              "amountIn": "100000000",
+              "amountOut": "65436553",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+                  "poolId": null,
+                  "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenInDecimals": 6,
+                  "tokenInSymbol": "USDC",
+                  "tokenOut": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenOutDecimals": 8,
+                  "tokenOutSymbol": "NVDAc"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 99,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 100,
+          "usdValueOut": 99.96002321411844,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "64785730",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "64788731",
+          "named": false,
+          "refDeviationBps": -0.55,
+          "referenceIn": null,
+          "referenceOut": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "slippageBps": 99
+        }
+      },
+      "success": true
+    },
+    "091": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618750,
+          "chainId": 8453,
+          "createdAt": 1796114127,
+          "expiresAt": 1796114247,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "99911271",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "usd": 0
+          },
+          "gasEstimateWei": "5100000000000",
+          "gasFeeUSD": 0.008660518549358008,
+          "input": {
+            "amount": "65435680",
+            "decimals": 8,
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "99911271",
+            "decimals": 6,
+            "minimumAmount": "98912158",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "priceImpactPct": 0.023,
+          "quoteId": "q_df8232e9d4611cbbdcba3c50df552892",
+          "routes": [
+            {
+              "amountIn": "65435680",
+              "amountOut": "99911271",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xCe56168C09f4B7FCa30523822C48008705C01156",
+                  "poolId": null,
+                  "tokenIn": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenInDecimals": 8,
+                  "tokenInSymbol": "NVDAc",
+                  "tokenOut": "0x4200000000000000000000000000000000000006",
+                  "tokenOutDecimals": 18,
+                  "tokenOutSymbol": "WETH"
+                },
+                {
+                  "conditional": false,
+                  "dex": "elfomo",
+                  "family": "venue-hop",
+                  "pool": "0xfdFf5bFBe295d9600dD4EBd9B06D64D95F2D0157",
+                  "poolId": null,
+                  "tokenIn": "0x4200000000000000000000000000000000000006",
+                  "tokenInDecimals": 18,
+                  "tokenInSymbol": "WETH",
+                  "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDC"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 100,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 99.93472541845236,
+          "usdValueOut": 99.911271,
+          "venues": [
+            "aerodrome-cl-3",
+            "elfomo"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "98993265",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "99002078",
+          "named": false,
+          "refDeviationBps": -8.19,
+          "referenceIn": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "referenceOut": null,
+          "slippageBps": 91
+        }
+      },
+      "success": true
+    },
+    "094": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618750,
+          "chainId": 8453,
+          "createdAt": 1796114129,
+          "expiresAt": 1796114249,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "99873371",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.0015283268028278836,
+          "input": {
+            "amount": "65435680",
+            "decimals": 8,
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "99873371",
+            "decimals": 6,
+            "minimumAmount": "98964523",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "priceImpactPct": 0.061,
+          "quoteId": "q_52fd161c930fbe6d212cc0d57f67ee0b",
+          "routes": [
+            {
+              "amountIn": "65435680",
+              "amountOut": "99873371",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+                  "poolId": null,
+                  "tokenIn": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenInDecimals": 8,
+                  "tokenInSymbol": "NVDAc",
+                  "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDC"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 91,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 99.93472541845236,
+          "usdValueOut": 99.873371,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "98993265",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "98994485",
+          "named": false,
+          "refDeviationBps": -11.98,
+          "referenceIn": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "referenceOut": null,
+          "slippageBps": 88
+        }
+      },
+      "success": true
+    },
+    "096": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618764,
+          "chainId": 8453,
+          "createdAt": 1796114131,
+          "expiresAt": 1796114251,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "99873371",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "usd": 0
+          },
+          "gasEstimateWei": "900000000000",
+          "gasFeeUSD": 0.0015283268028278836,
+          "input": {
+            "amount": "65435680",
+            "decimals": 8,
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "99873371",
+            "decimals": 6,
+            "minimumAmount": "96877169",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "priceImpactPct": 0.04,
+          "quoteId": "q_994dde4572ff1b515637747285a00881",
+          "routes": [
+            {
+              "amountIn": "65435680",
+              "amountOut": "99873371",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+                  "poolId": null,
+                  "tokenIn": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenInDecimals": 8,
+                  "tokenInSymbol": "NVDAc",
+                  "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDC"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 300,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 99.91330993868522,
+          "usdValueOut": 99.873371,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "98993265",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "98994485",
+          "named": false,
+          "refDeviationBps": -11.98,
+          "referenceIn": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "referenceOut": null,
+          "slippageBps": 88
+        }
+      },
+      "success": true
+    },
+    "099": {
+      "data": {
+        "permitData": null,
+        "quote": {
+          "blockNumber": 64618854,
+          "chainId": 8453,
+          "createdAt": 1796114148,
+          "expiresAt": 1796114268,
+          "fee": {
+            "amount": "0",
+            "bps": 0,
+            "grossAmount": "99851749",
+            "integrator": "0x0000000000000000000000000000000000000000",
+            "integratorSource": "none",
+            "status": "none",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "usd": 0
+          },
+          "gasEstimateWei": "901143900000",
+          "gasFeeUSD": 0.001530269306311963,
+          "input": {
+            "amount": "65435680",
+            "decimals": 8,
+            "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+          },
+          "nativeIn": false,
+          "nativeOut": false,
+          "otcRecommended": false,
+          "output": {
+            "amount": "99851749",
+            "decimals": 6,
+            "minimumAmount": "98973053",
+            "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "priceImpactPct": 0.04,
+          "quoteId": "q_15729c28f6f223aeb7a8a74d98c5309b",
+          "routes": [
+            {
+              "amountIn": "65435680",
+              "amountOut": "99851749",
+              "hops": [
+                {
+                  "conditional": false,
+                  "dex": "aerodrome-cl-3",
+                  "family": "univ3",
+                  "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+                  "poolId": null,
+                  "tokenIn": "0xb20000000000000000000078ee7ce2fE4908108C",
+                  "tokenInDecimals": 8,
+                  "tokenInSymbol": "NVDAc",
+                  "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                  "tokenOutDecimals": 6,
+                  "tokenOutSymbol": "USDC"
+                }
+              ]
+            }
+          ],
+          "slippageBps": 88,
+          "spender": "0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0",
+          "stale": false,
+          "usdValueIn": 99.89167950820064,
+          "usdValueOut": 99.851749,
+          "venues": [
+            "aerodrome-cl-3"
+          ]
+        },
+        "rwa": {
+          "asset": {
+            "category": "stocks",
+            "issuer": "Coinbase",
+            "name": "NVIDIA (Coinbase Tokenized Stock)",
+            "symbol": "NVDAC",
+            "underlying": "NVDA"
+          },
+          "floorOut": "98993265",
+          "marketOpen": false,
+          "maxRefDeviationBps": 100,
+          "minOut": "99003009",
+          "named": false,
+          "refDeviationBps": -14.15,
+          "referenceIn": {
+            "source": "Chainlink Coinbase NVDA on Base",
+            "updatedAt": 1796111405,
+            "usd": 152.81142817
+          },
+          "referenceOut": null,
+          "slippageBps": 85
+        }
+      },
+      "success": true
+    }
+  },
+  "cases": {
+    "stable-base-u100": {
+      "kind": "stable",
+      "chainId": 8453,
+      "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "tokenOut": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
+      "amountIn": "1000000000",
+      "inDecimals": 6,
+      "outDecimals": 6,
+      "userBps": 100,
+      "tape": {
+        "69": "017",
+        "100": "014"
+      }
+    },
+    "stable-eth-u100": {
+      "kind": "stable",
+      "chainId": 1,
+      "tokenIn": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "tokenOut": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+      "amountIn": "1000000000",
+      "inDecimals": 6,
+      "outDecimals": 6,
+      "userBps": 100,
+      "tape": {
+        "58": "053",
+        "100": "050"
+      }
+    },
+    "stable-eur-base-u50": {
+      "kind": "stable",
+      "chainId": 8453,
+      "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "tokenOut": "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42",
+      "amountIn": "1000000000",
+      "inDecimals": 6,
+      "outDecimals": 6,
+      "userBps": 50,
+      "tape": {
+        "48": "213",
+        "50": "210"
+      }
+    },
+    "rwa-nvdac-buy-u300": {
+      "kind": "rwa",
+      "chainId": 8453,
+      "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "tokenOut": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "amountIn": "100000000",
+      "inDecimals": 6,
+      "outDecimals": 8,
+      "userBps": 300,
+      "tape": {
+        "99": "075",
+        "300": "072"
+      }
+    },
+    "rwa-nvdac-buy-u100": {
+      "kind": "rwa",
+      "chainId": 8453,
+      "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "tokenOut": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "amountIn": "100000000",
+      "inDecimals": 6,
+      "outDecimals": 8,
+      "userBps": 100,
+      "tape": {
+        "98": "070",
+        "100": "067"
+      }
+    },
+    "rwa-slvon-bsc-buy-u50": {
+      "kind": "rwa",
+      "chainId": 56,
+      "tokenIn": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+      "tokenOut": "0x8b872732b07be325a8803CDB480D9d20B6f8d11B",
+      "amountIn": "100000000000000000000",
+      "inDecimals": 18,
+      "outDecimals": 18,
+      "userBps": 50,
+      "tape": {
+        "43": "254",
+        "50": "251"
+      }
+    },
+    "rwa-nvdac-sell-u300": {
+      "kind": "rwa",
+      "chainId": 8453,
+      "tokenIn": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "amountIn": "65435680",
+      "inDecimals": 8,
+      "outDecimals": 6,
+      "userBps": 300,
+      "tape": {
+        "85": "104",
+        "88": "099",
+        "300": "096"
+      }
+    },
+    "rwa-nvdac-sell-u100-closed": {
+      "kind": "rwa",
+      "chainId": 8453,
+      "tokenIn": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "amountIn": "65435680",
+      "inDecimals": 8,
+      "outDecimals": 6,
+      "userBps": 100,
+      "tape": {
+        "88": "099",
+        "91": "094",
+        "100": "091"
+      },
+      "note": "ucuncu cagri (88) kayitli degil: s300 zincirinin 099 dosyasi VEKIL"
+    },
+    "rwa-himsc-unref-buy-u2000": {
+      "kind": "rwa",
+      "chainId": 8453,
+      "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "tokenOut": "0xB20000000000000000000043a599976181Bcf336",
+      "amountIn": "100000000",
+      "inDecimals": 6,
+      "outDecimals": 8,
+      "userBps": 2000,
+      "tape": {
+        "200": "115"
+      },
+      "serverClampBps": 200,
+      "v2": true
+    }
+  }
+}

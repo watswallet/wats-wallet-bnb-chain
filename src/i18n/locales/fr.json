@@ -1552,7 +1552,10 @@
       "UNREF_PRICE_OFF": "Le prix du pool et le prix du marché ne correspondent pas pour le moment. Essayez un montant plus petit ou réessayez plus tard.",
       "UNREF_COST": "Le coût total de cette opération est trop élevé. Essayez un montant plus petit.",
       "UNREF_BUY_PAUSED": "L'achat de cette action est suspendu pour le moment. La vente fonctionne toujours.",
-      "UNREF_ACK": "Lisez et acceptez d'abord l'avertissement."
+      "UNREF_ACK": "Lisez et acceptez d'abord l'avertissement.",
+      "OFF_REFERENCE": "Cette action se négocie actuellement nettement en dessous de son prix de référence, l'opération a donc été arrêtée.",
+      "PRICING_UNRELIABLE": "On ne peut pas se fier au prix de cette action pour le moment. Réessayez dans quelques minutes.",
+      "PREPARE_REFUSED": "L'opération n'a pas pu être préparée. Rien n'a été envoyé. Réessayez ou modifiez le montant."
     }
   },
   "atsSale": {
@@ -1609,14 +1612,21 @@
     "unsupportedChainDesc": "L'échange n'est pas disponible sur ce réseau. Passez à un réseau pris en charge pour continuer.",
     "quoteFailed": "Impossible de récupérer le devis",
     "quoteFailedDesc": "La demande de devis a échoué. Vérifiez votre connexion et réessayez.",
-    "poweredByLcx": "Propulsé par LCX DEX",
+    "poweredByLcx": "Propulsé par LCX Liberty DEX",
     "lcx": {
       "belowTolerance": "Cet échange est actuellement éloigné du prix équitable. Essayez un montant plus petit.",
-      "offPeg": "La cryptomonnaie que vous recevriez s'écarte nettement de 1 dollar en ce moment ; l'échange a été arrêté.",
+      "offPeg": "La cryptomonnaie que vous recevriez se négocie actuellement bien loin de la valeur qu'elle est censée maintenir, l'échange a donc été arrêté.",
       "insufficientLiquidity": "Il n'y a pas assez de liquidité pour ce montant. Vous pouvez essayer jusqu'à {max}.",
       "noReferenceRate": "Aucun taux fiable n'est disponible pour le moment. Réessayez dans un instant.",
       "excluded": "Cette cryptomonnaie ne peut pas être échangée pour le moment.",
       "useStocks": "Ceci est un token d'action. Vous pouvez l'acheter et le vendre depuis l'onglet Actions.",
+      "impactTooHigh": "Ce montant ferait trop bouger le prix. Essayez un montant plus petit.",
+      "tooLargeForBlock": "Cet échange est trop volumineux pour être exécuté en une seule transaction. Essayez un montant plus petit.",
+      "transferRestricted": "Ce token prélève une part de chaque transfert ou le bloque, il ne peut donc pas être échangé ici.",
+      "pricingUnreliable": "On ne peut pas se fier au prix de cette paire pour le moment. Réessayez dans quelques minutes.",
+      "notAStablecoin": "Ces deux cryptomonnaies ne peuvent pas être échangées comme des stablecoins pour le moment. Réessayez dans un instant.",
+      "offReference": "Ce token se négocie actuellement nettement en dessous du prix qu'il est censé suivre, l'échange a donc été arrêté.",
+      "refused": "Le service d'échange n'a pas pu préparer cet échange. Rien n'a été envoyé. Réessayez ou modifiez le montant.",
       "unavailable": "Le service d'échange ne répond pas pour le moment. Réessayez dans un instant.",
       "requoted": "Le prix a changé et un nouveau devis est affiché. Veuillez confirmer à nouveau.",
       "txMismatch": "La transaction préparée ne correspondait pas au devis ; elle n'a pas été envoyée pour votre sécurité."
@@ -2188,7 +2198,7 @@
     "sub": {
       "bstocks": "Binance · {network} · échange via pool",
       "xstocks": "Backed · {network} · par ordre",
-      "lcx": "Action tokenisée via LCX"
+      "lcx": "Action tokenisée via LCX Liberty DEX"
     },
     "diffLink": "Quelle différence ?",
     "diff": {

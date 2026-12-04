@@ -1552,7 +1552,10 @@
       "UNREF_PRICE_OFF": "Der Poolpreis und der Marktpreis passen gerade nicht zusammen. Versuchen Sie einen kleineren Betrag oder versuchen Sie es später erneut.",
       "UNREF_COST": "Die Gesamtkosten dieses Handels sind zu hoch. Versuchen Sie einen kleineren Betrag.",
       "UNREF_BUY_PAUSED": "Der Kauf dieser Aktie ist gerade pausiert. Der Verkauf funktioniert weiterhin.",
-      "UNREF_ACK": "Lesen und bestätigen Sie zuerst den Hinweis."
+      "UNREF_ACK": "Lesen und bestätigen Sie zuerst den Hinweis.",
+      "OFF_REFERENCE": "Diese Aktie wird derzeit deutlich unter ihrem Referenzpreis gehandelt, daher wurde der Handel gestoppt.",
+      "PRICING_UNRELIABLE": "Dem Preis dieser Aktie kann derzeit nicht vertraut werden. Versuchen Sie es in einigen Minuten erneut.",
+      "PREPARE_REFUSED": "Der Handel konnte nicht vorbereitet werden. Es wurde nichts gesendet. Versuchen Sie es erneut oder ändern Sie den Betrag."
     }
   },
   "atsSale": {
@@ -1609,14 +1612,21 @@
     "unsupportedChainDesc": "Swap ist in diesem Netzwerk nicht verfügbar. Wechseln Sie zum Fortfahren zu einem unterstützten Netzwerk.",
     "quoteFailed": "Angebot nicht abrufbar",
     "quoteFailedDesc": "Die Angebotsanfrage ist fehlgeschlagen. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
-    "poweredByLcx": "Bereitgestellt von LCX DEX",
+    "poweredByLcx": "Bereitgestellt von LCX Liberty DEX",
     "lcx": {
       "belowTolerance": "Dieser Swap liegt derzeit weit vom fairen Preis entfernt. Versuchen Sie einen kleineren Betrag.",
-      "offPeg": "Der Coin, den Sie erhalten würden, weicht derzeit deutlich von 1 US-Dollar ab; der Swap wurde gestoppt.",
+      "offPeg": "Der Coin, den Sie erhalten würden, wird derzeit weit entfernt von dem Wert gehandelt, den er halten soll, daher wurde der Swap gestoppt.",
       "insufficientLiquidity": "Für diesen Betrag ist nicht genügend Liquidität vorhanden. Sie können es mit bis zu {max} versuchen.",
       "noReferenceRate": "Derzeit ist kein verlässlicher Kurs verfügbar. Versuchen Sie es in Kürze erneut.",
       "excluded": "Dieser Coin kann derzeit nicht getauscht werden.",
       "useStocks": "Dies ist ein Aktien-Token. Sie können es im Tab Aktien kaufen und verkaufen.",
+      "impactTooHigh": "Dieser Betrag würde den Preis zu stark verschieben. Versuchen Sie einen kleineren Betrag.",
+      "tooLargeForBlock": "Dieser Swap ist zu groß, um als einzelne Transaktion ausgeführt zu werden. Versuchen Sie einen kleineren Betrag.",
+      "transferRestricted": "Dieser Token behält bei jeder Übertragung einen Anteil ein oder blockiert sie, daher kann er hier nicht getauscht werden.",
+      "pricingUnreliable": "Dem Preis dieses Paares kann derzeit nicht vertraut werden. Versuchen Sie es in einigen Minuten erneut.",
+      "notAStablecoin": "Diese beiden Coins können derzeit nicht als Stablecoins getauscht werden. Versuchen Sie es in Kürze erneut.",
+      "offReference": "Dieser Token wird derzeit deutlich unter dem Preis gehandelt, den er abbilden soll, daher wurde der Swap gestoppt.",
+      "refused": "Der Swap-Dienst konnte diesen Swap nicht vorbereiten. Es wurde nichts gesendet. Versuchen Sie es erneut oder ändern Sie den Betrag.",
       "unavailable": "Der Swap-Dienst antwortet derzeit nicht. Versuchen Sie es in Kürze erneut.",
       "requoted": "Der Preis hat sich geändert, ein neues Angebot wird angezeigt. Bitte bestätigen Sie erneut.",
       "txMismatch": "Die vorbereitete Transaktion stimmte nicht mit dem Angebot überein und wurde zu Ihrer Sicherheit nicht gesendet."
@@ -2188,7 +2198,7 @@
     "sub": {
       "bstocks": "Binance · {network} · Pool-Swap",
       "xstocks": "Backed · {network} · orderbasiert",
-      "lcx": "Tokenisierte Aktie über LCX"
+      "lcx": "Tokenisierte Aktie über LCX Liberty DEX"
     },
     "diffLink": "Was ist der Unterschied?",
     "diff": {

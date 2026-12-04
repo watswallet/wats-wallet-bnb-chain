@@ -21,12 +21,22 @@
 //
 // IMZALANACAK ALT SINIR KULLANICININ KAYMASINA BAGLIDIR (C1). `lcxQuote.minOut` LCX'ten gelir ve routerGuard calldata'nin
 // minAmountOut'unu YALNIZ ona karsi denetler; tek basina guvenilmez bir sayidir. Bu yuzden yanit ancak su kosullarla kabul edilir:
-//   output.amount > 0,  minOut > 0  ve  minOut >= floor(output.amount * (10000 - slippageBps) / 10000)
-// `slippageBps` cagiranin LCX'e GONDERDIGI (kullanicinin) kaymadir; minOut rwa'da `data.rwa.minOut`, digerlerinde
-// `output.minimumAmount`. floor LCX'in kendi yuvarlamasidir (dort fikstur de tam sinirda). Kosul tutmazsa bad_quote (yedek yol).
-// KAYMA KURALI (I1, yurutmeyle AYNI): LCX'in UYGULADIGI kayma kullanicinin istediginden genis olamaz ve en az 1 bps olmalidir;
-// daha siki kayma takasi yalniz basarisiz kilabilir, para kaybettirmez. `lcxQuote.slippageBps` LCX'in degeridir (/v1/build onu
-// ister). Ayni iki kural yurutmede assertLcxQuoteMatches'te (calls.js) `lcxQuote.amountOut` ile tekrar uygulanir.
+//   output.amount > 0,  minOut > 0,  minOut >= floor(output.amount * (10000 - slippageBps) / 10000)  ve  minOut <= output.amount
+// `slippageBps` cagiranin LCX'e GONDERDIGI (kullanicinin) kaymadir; minOut HER turde (swap, stable, rwa) son teklifin
+// `quote.output.minimumAmount` degeridir: imzalanan calldata'nin en az ciktisi, yani gosterilen = zorlanan. floor LCX'in kendi
+// yuvarlamasidir (dort fikstur de tam sinirda). Kosul tutmazsa bad_quote (yedek yol).
+// KAYMA KURALI (I1, yurutmeyle AYNI): `lcxQuote.slippageBps` HER turde son teklifin `quote.slippageBps` degeridir = /v1/build parametresi
+// (LCX build'i yalniz teklifin ISTENEN kaymasini kabul eder); en az 1 ve kullanicinin istediginden genis olamaz. Ayni iki kural
+// yurutmede assertLcxQuoteMatches'te (calls.js) `lcxQuote.amountOut` ile tekrar uygulanir.
+// OTURTMA KURALLARI (spec 4.2.2; hepsi bad_quote, bu sirayla; "tam sayi" = JSON sayisi: sayisal DIZE ('69', '0x45', ' 5 ') tam sayi sayilmaz, cunku oturtma dongusu
+// (client.js requoteTarget) dizeyi yok sayip yeniden teklif ISTEMEZ ve gevsek ilk cevabi kabul etmek bu kuralin isi olmaz, K3): (1) quote.slippageBps tam sayi, 1 <= B <= kullanicinin bps'i; (2) stable -> data.stablecoin,
+// rwa -> data.rwa nesne olmali (swap'ta aranmaz); (3) blok.slippageBps tam sayi, 1 <= A <= B; (4) blok.minOut ondalik dize ve >= quote.output.minimumAmount
+// (blok imzalanan degerden ASLA gevsek degildir ve onun yerine gecmez); (5) minOut = quote.output.minimumAmount; (6) C1 (alt sinir ve minOut <= output.amount); (7) tolerans
+// satiri min(kullanicinin yuzdesi, B / 100). Tek istisna sirada: (5)'in AYRISTIRMASI (output.minimumAmount ondalik dize degilse alan 'output.minimumAmount') kural 4 o degere
+// ihtiyac duydugu icin (2)'den ONCE yapilir; kural kararlari yukaridaki sirayladir. LCX uyguladigi kaymayi dusurmus olabilir (blok A < B): bu durumda teklifin kendisi yeniden istenir (client.js fetchLcxQuote oturtma
+// dongusu); sinir dolup oturmayan teklif de AYNI kurallarla dogrulanip kabul edilir (K4). Bu modul saftir: dongu burada degil, ilk gevsek cevabi da kabul eder.
+// `lcxQuote.routeHops` (quote.routes[].hops toplami, 1..LCX_ROUTE_HOPS_MAX; yoksa ya da bozuksa null) ve `lcxQuote.usdIn` (quote.usdValueIn, sonlu ve >= 0;
+// yoksa null) ucret onizlemesinin gaz tahmini girdileridir: bilgi amaclidir, hicbir kabul kararina girmez ve hicbir zaman firlatmaz.
 //
 // RWA (hisse) teklifi `lcxQuote.rwa` tasir (Bolum 2, Gorev 5): { issuer, marketOpen, refDeviationBps, referenceUsd, symbol, underlying }.
 // `issuer` LCX'in `data.rwa.asset.issuer` adidir, sunucudaki normallestirmeyle (normalizeLcxIssuer) ayni kimlige cevrilir; arka plan onu
@@ -102,6 +112,26 @@ function callerAmount(value) {
     return BigInt(s).toString()
 }
 
+// Teklifin sicrama sayisi ust siniri; gas.js LCX_GAS_MAX_HOPS ile AYNI deger (burada gas.js import edilmez; parite testi mapQuote.test.js'te).
+export const LCX_ROUTE_HOPS_MAX = 64
+
+// kind -> teklifteki zorunlu blok adi; swap'ta blok yoktur ve aranmaz.
+const BLOCK_OF = { stable: 'stablecoin', rwa: 'rwa' }
+
+// quote.routes[].hops toplami; routes yok / dizi degil / bir hops dizi degil / toplam 1..LCX_ROUTE_HOPS_MAX disi -> null (ASLA firlatmaz).
+function routeHopsOf(q) {
+    if (!Array.isArray(q.routes)) return null
+    let total = 0
+    for (const route of q.routes) {
+        if (!isObject(route) || !Array.isArray(route.hops)) return null
+        total += route.hops.length
+    }
+    return Number.isInteger(total) && total >= 1 && total <= LCX_ROUTE_HOPS_MAX ? total : null
+}
+
+// quote.usdValueIn: sonlu ve >= 0 bir sayi degilse null.
+const usdInOf = (q) => (typeof q.usdValueIn === 'number' && Number.isFinite(q.usdValueIn) && q.usdValueIn >= 0 ? q.usdValueIn : null)
+
 const finiteOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const stringOrNull = (v) => (typeof v === 'string' && v !== '' ? v : null)
 
@@ -144,7 +174,8 @@ export const isUserSlippageBps = (v) => Number.isInteger(v) && v >= 1 && v < 100
  *   okunan gercek ondaliklardir (yanittaki decimals varsa bunlarla ESIT olmalidir: R18).
  * @returns {object} SwapData + `routerType: { name: 'lcx' }` + `lcxQuote`
  * @throws {LcxUnavailableError} bozuk ya da cagiranin gonderdigiyle uyusmayan LCX yaniti (reason 'bad_quote', `field`:
- *   'chainId' | 'input.token' | 'output.token' | 'input.amount' | 'output.amount' | 'minOut' | 'slippageBps' | ...)
+ *   'chainId' | 'input.token' | 'output.token' | 'input.amount' | 'output.amount' | 'output.minimumAmount' | 'minOut' | 'slippageBps' |
+ *   'stablecoin' | 'rwa' | 'stablecoin.slippageBps' | 'rwa.slippageBps' | 'stablecoin.minOut' | 'rwa.minOut' | ...)
  * @throws {TypeError} cagiran hatasi (kind, chainId, adresler, amountIn, ondaliklar, slippageBps)
  */
 export function lcxSwapData(
@@ -182,25 +213,31 @@ export function lcxSwapData(
     if (Number.isInteger(q.input.decimals) && q.input.decimals !== inDecimals) throw bad('input.decimals')
     if (Number.isInteger(q.output.decimals) && q.output.decimals !== outDecimals) throw bad('output.decimals')
 
-    // Yurutulecek alt sinir ve uygulanan kayma: rwa teklifinde `data.rwa` altindan (R13), digerlerinde quote'tan.
-    let minOutRaw
-    let slippageBps
-    if (kind === 'rwa') {
-        if (!isObject(data.rwa)) throw bad('rwa')
-        minOutRaw = rawAmount(data.rwa.minOut, 'rwa.minOut')
-        slippageBps = toInt(data.rwa.slippageBps, 'rwa.slippageBps')
-    } else {
-        minOutRaw = rawAmount(q.output.minimumAmount, 'output.minimumAmount')
-        slippageBps = toInt(q.slippageBps, 'slippageBps')
+    // Kaynak HER turde son teklifin quote'u; blok (stable / rwa) zorunlu ve imzalanan degerden ASLA gevsek degil (spec 4.2.2).
+    // 1. I1: quote.slippageBps = /v1/build parametresi; en az 1 ve kullanicinin istediginden GENIS degil (yurutmeyle ayni kural).
+    const slippageBps = q.slippageBps
+    if (!Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > userBps) throw bad('slippageBps')
+    // 5. Imzalanan en az cikti = calldata'daki = quote.output.minimumAmount (gosterilen = zorlanan). Ayristirma burada (kural 4 degere ihtiyac duyar), karar 6'da.
+    const minOutRaw = rawAmount(q.output.minimumAmount, 'output.minimumAmount')
+    // 2-4. Blok: stable -> data.stablecoin, rwa -> data.rwa; swap'ta aranmaz.
+    const blockName = BLOCK_OF[kind]
+    if (blockName !== undefined) {
+        const block = data[blockName]
+        if (!isObject(block)) throw bad(blockName)
+        // 3. LCX'in uyguladigi kayma istenenden (B) genis olamaz ve en az 1 olmalidir.
+        const applied = block.slippageBps
+        if (!Number.isInteger(applied) || applied < 1 || applied > slippageBps) throw bad(blockName + '.slippageBps')
+        // 4. Blok en az ciktisi imzalanandan gevsek olamaz (yapi geregi boyle; aksi halde bozuk teklif).
+        const blockMin = rawAmount(block.minOut, blockName + '.minOut')
+        if (BigInt(blockMin) < BigInt(minOutRaw)) throw bad(blockName + '.minOut')
     }
 
-    // I1: LCX'in uyguladigi kayma en az 1 ve kullanicinin istediginden GENIS degil (yurutmeyle ayni kural).
-    if (slippageBps < 1 || slippageBps > userBps) throw bad('slippageBps')
-    // C1: alt sinir kullanicinin gordugu cikti ve istedigi kaymaya bagli; sifir cikti / sifir alt sinir kurulmaz.
+    // 6. C1: alt sinir kullanicinin gordugu cikti ve istedigi kaymaya bagli; sifir cikti / sifir alt sinir kurulmaz. Ust sinir: en az cikti beklenen ciktidan buyuk
+    // olamaz (bozuk ya da dusman cevap; ekran "Minimum alinan" > "Beklenen" gostermez).
     const outBig = BigInt(outAmountRaw)
     const minBig = BigInt(minOutRaw)
     if (outBig <= 0n) throw bad('output.amount')
-    if (minBig <= 0n || minBig < lcxMinOutFloor(outBig, userBps)) throw bad('minOut')
+    if (minBig <= 0n || minBig < lcxMinOutFloor(outBig, userBps) || minBig > outBig) throw bad('minOut')
 
     const lcxQuote = {
         kind,
@@ -216,6 +253,9 @@ export function lcxSwapData(
         slippageBps,
         expiresAt: toInt(q.expiresAt, 'expiresAt'),
         spender: toAddress(q.spender, 'spender'),
+        // Ucret onizlemesinin gaz tahmini girdileri (bilgi; kabul kararina girmez): sayi ya da null.
+        routeHops: routeHopsOf(q),
+        usdIn: usdInOf(q),
         ...(kind === 'rwa' ? { rwa: rwaInfo(data.rwa) } : {}),
     }
 
@@ -247,11 +287,13 @@ export function lcxSwapData(
         gasType: 'Estimated',
     }
 
-    // Kullanicinin sectigi yuzde; sayi degilse LCX'in uyguladigi kayma gosterilir.
+    // 7. Gosterilen tolerans min(kullanicinin yuzdesi, B / 100): zorlanan en az ciktidan gevsek bir tolerans yazilmaz. Kullanicinin yuzdesi
+    // sonlu bir sayi degilse (bos dize, null dahil) B / 100.
+    const appliedPct = slippageBps / 100
     const pct =
         slippagePercent !== null && slippagePercent !== '' && Number.isFinite(Number(slippagePercent))
-            ? Number(slippagePercent)
-            : slippageBps / 100
+            ? Math.min(Number(slippagePercent), appliedPct)
+            : appliedPct
 
     return {
         expectedOutput,

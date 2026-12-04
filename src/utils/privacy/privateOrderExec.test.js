@@ -4,6 +4,7 @@ import { depositGasWithHeadroom, DEPOSIT_EXECUTION_PROBE_GAS_CAP } from '@silent
 import { executePrivateDeposit, sendRefund, sendRefundAts, buildRefundCall, atsRefundRequired, assertQuoteFresh, readApprovalAllowance, depositGasExceedsCap, PRIVATE_RPC_TIMEOUT_MS } from './privateOrderExec'
 import * as fixtures from '../../test-utils/silentswapFixtures'
 import { signWithKey } from '../../test-utils/realKeySigner'
+import { assertQuoteWithinApproval } from '../atsPaymaster'
 
 const { requestFixture, bridgedNativeRequestFixture, bridgedErc20RequestFixture, DEPOSITORY } = fixtures
 
@@ -1864,6 +1865,20 @@ describe('sendRefundAts', () => {
         const { args } = setup({ atsExecute: vi.fn(async () => { throw Object.assign(new Error('x'), { code: 'paymaster-paused' }) }) })
         const e = await sendRefundAts(args).catch((x) => x)
         expect(e.message).toBe('PRIVATE_ATS_UNAVAILABLE')
+        expect(e.hash).toBeUndefined()
+        expect(e.untracked).toBeUndefined()
+        expect(args.onRecord).not.toHaveBeenCalled()
+    })
+
+    // K34.1: ucret tavani asimi (atsPaymaster.assertQuoteWithinApproval'in GERCEK hatasi) kodsuzdur; iade yolu onu T7 ONCESI gibi
+    // AYNI hatayla dondurur (arayuz privacyErrorCode ile PRIVATE_FAILED gorur). T7'nin `code`'u bunu PRIVATE_ATS_UNAVAILABLE'a cevirmisti.
+    it('ucret tavani asimi (gercek hata) op relay edilmeden reddedilirse AYNI hata doner (PRIVATE_ATS_UNAVAILABLE DEGIL), hash ve untracked yok', async () => {
+        let tavan
+        try { assertQuoteWithinApproval({ freshFee: 2, approvedFee: 1 }) } catch (err) { tavan = err }
+        const { args } = setup({ atsExecute: vi.fn(async () => { throw tavan }) })
+        const e = await sendRefundAts(args).catch((x) => x)
+        expect(e).toBe(tavan)
+        expect(e.message).not.toBe('PRIVATE_ATS_UNAVAILABLE')
         expect(e.hash).toBeUndefined()
         expect(e.untracked).toBeUndefined()
         expect(args.onRecord).not.toHaveBeenCalled()

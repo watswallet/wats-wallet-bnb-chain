@@ -1,0 +1,110 @@
+{
+ "_origin": "anla/probe-a/cases/build-*-swap-native-usdc-*.json (swap.gas dolu olan 13 native girdili build) + eslenen quote-*; simulatedGas = ceil(hint*100/125) (LCX simulasyonunun hint ile tutarli en buyuk degeri); estimatedGas = acik RPC eth_estimateGas (sim.estimateGas.gas)",
+ "_recorded": "2026-12-01",
+ "rows": [
+  {
+   "chainId": 1,
+   "size": 548,
+   "hops": 1,
+   "hint": "409407",
+   "simulatedGas": 327526,
+   "estimatedGas": 327526
+  },
+  {
+   "chainId": 10,
+   "size": 548,
+   "hops": 1,
+   "hint": "361738",
+   "simulatedGas": 289391,
+   "estimatedGas": 289391
+  },
+  {
+   "chainId": 25,
+   "size": 548,
+   "hops": 1,
+   "hint": "283768",
+   "simulatedGas": 227015,
+   "estimatedGas": 227015
+  },
+  {
+   "chainId": 56,
+   "size": 548,
+   "hops": 1,
+   "hint": "402488",
+   "simulatedGas": 321991,
+   "estimatedGas": 345996
+  },
+  {
+   "chainId": 137,
+   "size": 548,
+   "hops": 1,
+   "hint": "465487",
+   "simulatedGas": 372390,
+   "estimatedGas": 372390
+  },
+  {
+   "chainId": 8453,
+   "size": 548,
+   "hops": 1,
+   "hint": "367960",
+   "simulatedGas": 294368,
+   "estimatedGas": 294368
+  },
+  {
+   "chainId": 42161,
+   "size": 548,
+   "hops": 1,
+   "hint": "405736",
+   "simulatedGas": 324589,
+   "estimatedGas": 324589
+  },
+  {
+   "chainId": 10,
+   "size": 708,
+   "hops": 2,
+   "hint": "1072538",
+   "simulatedGas": 858031,
+   "estimatedGas": 858031
+  },
+  {
+   "chainId": 56,
+   "size": 708,
+   "hops": 2,
+   "hint": "757990",
+   "simulatedGas": 606392,
+   "estimatedGas": 606392
+  },
+  {
+   "chainId": 100,
+   "size": 708,
+   "hops": 2,
+   "hint": "622543",
+   "simulatedGas": 498035,
+   "estimatedGas": 498035
+  },
+  {
+   "chainId": 42161,
+   "size": 708,
+   "hops": 2,
+   "hint": "740023",
+   "simulatedGas": 592019,
+   "estimatedGas": 592019
+  },
+  {
+   "chainId": 137,
+   "size": 996,
+   "hops": 3,
+   "hint": "944901",
+   "simulatedGas": 755921,
+   "estimatedGas": 755921
+  },
+  {
+   "chainId": 1,
+   "size": 2788,
+   "hops": 11,
+   "hint": "3492908",
+   "simulatedGas": 2794327,
+   "estimatedGas": 2794327
+  }
+ ]
+}

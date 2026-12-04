@@ -1552,7 +1552,10 @@
       "UNREF_PRICE_OFF": "Giá trong pool và giá thị trường hiện không khớp nhau. Hãy thử số lượng nhỏ hơn hoặc thử lại sau.",
       "UNREF_COST": "Tổng chi phí của giao dịch này quá cao. Hãy thử số lượng nhỏ hơn.",
       "UNREF_BUY_PAUSED": "Việc mua cổ phiếu này hiện đang tạm dừng. Bán vẫn hoạt động.",
-      "UNREF_ACK": "Hãy đọc và chấp nhận thông báo trước."
+      "UNREF_ACK": "Hãy đọc và chấp nhận thông báo trước.",
+      "OFF_REFERENCE": "Cổ phiếu này hiện đang được giao dịch thấp hơn rõ rệt so với giá tham chiếu, nên giao dịch đã bị dừng.",
+      "PRICING_UNRELIABLE": "Hiện không thể tin tưởng giá của cổ phiếu này. Hãy thử lại sau vài phút.",
+      "PREPARE_REFUSED": "Không thể chuẩn bị giao dịch. Không có gì được gửi đi. Hãy thử lại hoặc thay đổi số lượng."
     }
   },
   "atsSale": {
@@ -1609,14 +1612,21 @@
     "unsupportedChainDesc": "Mạng này không hỗ trợ hoán đổi. Hãy chuyển sang mạng được hỗ trợ để tiếp tục.",
     "quoteFailed": "Không lấy được báo giá",
     "quoteFailedDesc": "Yêu cầu báo giá thất bại. Hãy kiểm tra kết nối và thử lại.",
-    "poweredByLcx": "Được cung cấp bởi LCX DEX",
+    "poweredByLcx": "Được cung cấp bởi LCX Liberty DEX",
     "lcx": {
       "belowTolerance": "Giao dịch hoán đổi này hiện đang lệch xa so với giá hợp lý. Hãy thử số lượng nhỏ hơn.",
-      "offPeg": "Đồng coin bạn sẽ nhận hiện đang lệch rõ rệt so với 1 đô la; giao dịch hoán đổi đã bị dừng.",
+      "offPeg": "Đồng coin bạn sẽ nhận hiện đang được giao dịch lệch xa so với giá trị mà nó phải duy trì, nên giao dịch hoán đổi đã bị dừng.",
       "insufficientLiquidity": "Không đủ thanh khoản cho số lượng này. Bạn có thể thử tối đa {max}.",
       "noReferenceRate": "Hiện chưa có tỷ giá đáng tin cậy. Hãy thử lại sau ít phút.",
       "excluded": "Đồng coin này hiện không thể hoán đổi.",
       "useStocks": "Đây là token cổ phiếu. Bạn có thể mua và bán trong tab Cổ phiếu.",
+      "impactTooHigh": "Số lượng này sẽ làm giá biến động quá nhiều. Hãy thử số lượng nhỏ hơn.",
+      "tooLargeForBlock": "Giao dịch hoán đổi này quá lớn để chạy dưới dạng một giao dịch duy nhất. Hãy thử số lượng nhỏ hơn.",
+      "transferRestricted": "Token này giữ lại một phần của mỗi lần chuyển hoặc chặn việc chuyển, nên không thể hoán đổi ở đây.",
+      "pricingUnreliable": "Hiện không thể tin tưởng giá của cặp này. Hãy thử lại sau vài phút.",
+      "notAStablecoin": "Hai đồng coin này hiện không thể hoán đổi như stablecoin. Hãy thử lại sau ít phút.",
+      "offReference": "Token này hiện đang được giao dịch thấp hơn rõ rệt so với mức giá mà nó phải bám theo, nên giao dịch hoán đổi đã bị dừng.",
+      "refused": "Dịch vụ hoán đổi không thể chuẩn bị giao dịch hoán đổi này. Không có gì được gửi đi. Hãy thử lại hoặc thay đổi số lượng.",
       "unavailable": "Dịch vụ hoán đổi hiện không phản hồi. Hãy thử lại sau ít phút.",
       "requoted": "Giá đã thay đổi và báo giá mới đã được hiển thị. Vui lòng xác nhận lại.",
       "txMismatch": "Giao dịch đã chuẩn bị không khớp với báo giá nên đã không được gửi để bảo vệ bạn."
@@ -2188,7 +2198,7 @@
     "sub": {
       "bstocks": "Binance · {network} · hoán đổi qua pool",
       "xstocks": "Backed · {network} · theo lệnh",
-      "lcx": "Cổ phiếu token hóa qua LCX"
+      "lcx": "Cổ phiếu token hóa qua LCX Liberty DEX"
     },
     "diffLink": "Khác nhau thế nào?",
     "diff": {

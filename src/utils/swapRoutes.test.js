@@ -6,7 +6,7 @@ import {
   MAX_POOL_SHARE_BPS, poolTooShallow, compoundPriceImpact, defaultGasLimit,
   V3_ROUTER_ABI_DEADLINE, V3_ROUTER_ABI_NO_DEADLINE,
   v3PriceImpact, V3_PROBE_DIVISOR,
-  parsePriceImpactPercent, MAX_PRICE_IMPACT_PERCENT,
+  parsePriceImpactPercent, MAX_PRICE_IMPACT_PERCENT, LCX_BUILD_IMPACT_LIMIT_PERCENT,
 } from './swapRoutes'
 
 const W = '0x4200000000000000000000000000000000000006'
@@ -263,5 +263,20 @@ describe('parsePriceImpactPercent', () => {
     // ton/tonSwap.js MAX_PRICE_IMPACT = 0.05 bir ORAN. Ayni esik yuzde
     // biriminde 5'tir. Iki konvansiyon burada birlesiyor.
     expect(MAX_PRICE_IMPACT_PERCENT).toBe(5)
+  })
+})
+
+describe('LCX_BUILD_IMPACT_LIMIT_PERCENT', () => {
+  // LCX /v1/build fiyat etkisi %15 ve uzerindeki teklifi reddeder (impact_too_high). Takas ekraninin basmadan once uyarisi bu esigi okur;
+  // onay kutusunun esigi (MAX_PRICE_IMPACT_PERCENT, %5) ayri kalir.
+  it('esik %15: tam sayi ve onay kutusunun esiginden BUYUK (iki esik ayri)', () => {
+    expect(LCX_BUILD_IMPACT_LIMIT_PERCENT).toBe(15)
+    expect(Number.isInteger(LCX_BUILD_IMPACT_LIMIT_PERCENT)).toBe(true)
+    expect(LCX_BUILD_IMPACT_LIMIT_PERCENT).toBeGreaterThan(MAX_PRICE_IMPACT_PERCENT)
+  })
+
+  it("'15.00%' esige ULASIR, '14.99%' ulasmaz (gosterilen dizge ayristirilir)", () => {
+    expect(parsePriceImpactPercent('15.00%')).toBeGreaterThanOrEqual(LCX_BUILD_IMPACT_LIMIT_PERCENT)
+    expect(parsePriceImpactPercent('14.99%')).toBeLessThan(LCX_BUILD_IMPACT_LIMIT_PERCENT)
   })
 })

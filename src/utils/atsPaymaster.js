@@ -10,6 +10,14 @@
 //   ile dinamik kurulur (bkz. buildAtsGasParams) — canli backend'de /estimate ucu hala yok.
 // Delege OLMAYAN ilk kullanici: runSponsoredOp kendisi initCode=7702 marker + viem authorization
 //   bindirir (bkz. flow.ts); bu dosya yalnizca delegated bayragini /status'tan iletir.
+// LCX takasi: swap cagrisi (listedeki SON cagri) bir `lcxGas` tanimlayicisi tasiyabilir (sozlesme: utils/lcx/gas.js). Onizleme
+//   ({ standIn }) tum-batch tahminini atlar ve yer tutucuyu OLCMEZ; gonderim ({ fallback, maxTotal, ... }) olculen figuru ASLA
+//   sikistirmaz, varsayima dayanan buyutmeleri maxTotal'da durdurur (bkz. estimateBatchCallGas). Tanimlayicisiz batch'ler eski
+//   yoldan BAYT BAYT ayni gider. Gonderim tanimlayicisi tasiyan op'un gaz sinirlari toplami agin islem sinirina (lcxGasCap)
+//   sigmazsa executeAtsTransfer ilk paymaster istegi ONCE ATS_OP_ABOVE_TX_CAP ile durur (assertLcxOpWithinTxCap, K25); onizleme
+//   tanimlayicisi ({ standIn }) gonderim yoluna GIREMEZ: executeAtsTransfer hicbir sey istenmeden ATS_PREVIEW_ON_SEND ile durur (K34.2).
+//   Ucret tavani asimi `code` TASIMAZ (her op'ta cikabilir; K34.1): `atsFeeCeiling` alaniyla ve o op'un callGasLimit'iyle cikar
+//   (atsFeeCeilingOf; arka plan ogrenen tabani ona bakar).
 import { ethers } from 'ethers'
 import { privateKeyToAccount } from 'viem/accounts'
 import { ATS_COLLECTOR, ATS_SRC_CHAIN_ID, getAtsConfig, getAtsSourceConfig, isCrosschainCollection } from './atsConfig'
@@ -20,6 +28,7 @@ import { buildGasParams } from './sdk/gas-estimate'
 import { runSponsoredOp } from './sdk/flow'
 import { stepsToOps } from './sdk/onboarding'
 import { LCX_ROUTERS } from './lcx/routers.js'
+import { LCX_GAS_STANDIN_MAX, lcxEffectiveFallback, lcxMakerBudget, lcxHintRaise, lcxGasCap } from './lcx/gas.js'
 import {
   resolveCommissionRegion, readCommission, resolveLockedCommission, commissionErrorDecision,
   parseExpectedCommission, maxAtsSellAmount,
@@ -44,6 +53,22 @@ const USER_OP_EVENT_TOPIC = ethers.id(
 
 // Ekranda onaylanan ucret ile gonderim anindaki taze quote arasinda izin verilen ust sinir.
 const QUOTE_DRIFT_TOLERANCE = 1.25
+
+// Ucret tavani asimi (assertQuoteWithinApproval) HER ATS op'unda cikabilir: CoW ucret tahsilati, CoW onayi, gizli iade, takas, kopru,
+// gonderim. Bu yuzden hata `code` TASIMAZ (yalniz `permanent`): `code`'a dallanan hicbir tuketici onu baska bir seyle karistiramaz
+// (K34.1; T7'de eklenen `code` CoW ucret tahsilatinda, CoW onayinda ve gizli iadede davranisi degistirmisti). Isaret ayri, ADLI bir
+// kendi alanidir: `err.atsFeeCeiling = { callGasLimit }`. executeAtsTransfer `callGasLimit`'i (dize; o op'un gaz nesnesinden) ekler
+// (tagCeiling); arka plan LCX ogrenen tabanini bununla besler (spec 4.3.6). Okuyucu: atsFeeCeilingOf(err) -> alan ya da null.
+// TOPLAMDIR (K35.11b): `.catch(tagCeiling)` icinde calisir, orada firlayan bir hata gercek hatanin yerini alirdi.
+export function atsFeeCeilingOf(err) {
+  try {
+    if (err === null || typeof err !== 'object' || !hasOwn(err, 'atsFeeCeiling')) return null
+    const c = err.atsFeeCeiling
+    return c !== null && typeof c === 'object' ? c : null
+  } catch {
+    return null // firlatan erisimci / Proxy tuzagi: isaret yok sayilir
+  }
+}
 
 const TX_WAIT_CONFIRMATIONS = 1
 const TX_WAIT_TIMEOUT_MS = 60_000
@@ -157,20 +182,80 @@ export function buildOpCallData({ calls, commission = 0n, treasury, ats, region 
  * gonderim yollari DEPENDENT_CALL_GAS_FALLBACK verir, verilmezse 200.000 — ATS satisi boyle kalir,
  * sponsorun gaz tavani var); ilk cagri 200.000. Fazla butceleme kucuk bir maliyettir; eksik butceleme
  * op'u zincirde out-of-gas ile oldurur ve ucret yine tahsil edilir.
+ *
+ * LCX TANIMLAYICISI (spec 4.3.3): listedeki SON cagri (swap) `lcxGas` tasiyorsa ve KENDI anahtarlarindan `standIn` ya da
+ * `fallback` varsa (lcxDescriptorOf; cagrinin adresine bakilmaz) yukaridaki iki yol yerine su iki kipten biri kosar; `{}`,
+ * `{ hint }` ve listedeki baska bir cagrinin `lcxGas`'i tanimlayici SAYILMAZ (eski yol, bayt bayt ayni):
+ *  - ONIZLEME (`standIn`): tum-batch tahmini ATLANIR (yer tutucu simule edilemez: bos cagri hesapta dusuk bir sayi uretirdi,
+ *    tehlikeli yon). Diger cagrilar (approve'lar) gonderim yoluyla AYNI yedekle (fallbackFor) gercekten tahmin edilir, swap
+ *    cagrisi `standIn` olarak katilir; gecersiz `standIn` (bigint degil, LCX_SWAP_GAS_FALLBACK altinda ya da LCX_GAS_STANDIN_MAX
+ *    ustunde) yer tutucuyu OLCMEDEN LCX_SWAP_GAS_FALLBACK sayar; `learnedTotal` toplamdan buyukse ve LCX_GAS_STANDIN_MAX'i asmiyorsa
+ *    toplam olur (asan yok sayilir). Nesne `standIn` ile `fallback` anahtarini BIRLIKTE tasirsa GONDERIM anahtari kazanir: nesne
+ *    gonderim sayilir (executeAtsTransfer onizleme anahtarli nesneyi zaten reddeder: assertNoLcxPreviewOnSend).
+ *  - GONDERIM (`fallback`): bagli hesapta tum-batch figuru `whole` (makerSwap ise lcxMakerBudget(whole)); aksi halde cagri cagri,
+ *    router cagrisi `fallback: 0n` sentineliyle olculur (basarisiz = 0n): maker lcxMakerBudget(est), degilse est > 0n ? est :
+ *    lcxEffectiveFallback; liste tek cagriysa ipucu yukseltmesi (lcxHintRaise). OLCULEN figur hicbir zaman sikistirilmaz;
+ *    varsayima dayanan buyutmeler (2 x, ipucu) maxTotal'da durur. Olculen figur op'un islem sinirini asarsa onu sikistirmak
+ *    cozum degildir: executeAtsTransfer'deki kapi (assertLcxOpWithinTxCap) ucretten ONCE reddeder.
  */
 export async function estimateBatchCallGas({ provider, from, calls, entryPoint, delegate, dependentFallback = CALL_GAS_FALLBACK }) {
   const list = (calls || []).filter(Boolean)
   if (list.length === 0) return CALL_GAS_FALLBACK
-  if (list.length > 1 && entryPoint && delegate) {
-    const whole = await estimateAsDelegatedAccount({ provider, from, calls: list, entryPoint, delegate })
-    if (whole !== null) return whole
-  }
+  const lcx = lcxDescriptorOf(list)
   const fallbackFor = (call, i) => {
     if (isLcxRouter(call.to)) return LCX_SWAP_GAS_FALLBACK
     return i > 0 ? BigInt(dependentFallback) : CALL_GAS_FALLBACK
   }
+  if (lcx && hasOwn(lcx, 'standIn') && !hasOwn(lcx, 'fallback')) {
+    // ONIZLEME: swap cagrisi (SON) olculmez; oncekiler gonderimle ayni yedekle olculur. Gonderim anahtari varsa bu dal calismaz.
+    const standIn = typeof lcx.standIn === 'bigint' && lcx.standIn >= LCX_SWAP_GAS_FALLBACK && lcx.standIn <= LCX_GAS_STANDIN_MAX
+      ? lcx.standIn : LCX_SWAP_GAS_FALLBACK
+    const others = await Promise.all(list.slice(0, -1).map((call, i) =>
+      estimateCallGas({ provider, from, call, fallback: fallbackFor(call, i) })))
+    const total = others.reduce((a, b) => a + b, 0n) + standIn
+    return typeof lcx.learnedTotal === 'bigint' && lcx.learnedTotal <= LCX_GAS_STANDIN_MAX && lcx.learnedTotal > total ? lcx.learnedTotal : total
+  }
+  if (list.length > 1 && entryPoint && delegate) {
+    const whole = await estimateAsDelegatedAccount({ provider, from, calls: list, entryPoint, delegate })
+    if (whole !== null) return lcx && lcx.maker === true ? lcxMakerBudget(whole, lcx) : whole
+  }
+  if (lcx) {
+    // GONDERIM, cagri cagri: yalniz SON cagri (router) tanimlayiciyla hesaplanir.
+    const swapIdx = list.length - 1
+    const each = await Promise.all(list.map(async (call, i) => {
+      if (i !== swapIdx) return estimateCallGas({ provider, from, call, fallback: fallbackFor(call, i) })
+      const est = await estimateCallGas({ provider, from, call, fallback: 0n }) // 0n = olculemedi (basarida hep > 0n)
+      if (lcx.maker === true) return lcxMakerBudget(est, lcx) // est = 0n iken yedek (ikiye katlanmaz)
+      const swapGas = est > 0n ? est : lcxEffectiveFallback(lcx)
+      return list.length === 1 ? lcxHintRaise(swapGas, lcx.hint, lcx) : swapGas
+    }))
+    return each.reduce((a, b) => a + b, 0n)
+  }
   const each = await Promise.all(list.map((call, i) => estimateCallGas({ provider, from, call, fallback: fallbackFor(call, i) })))
   return each.reduce((a, b) => a + b, 0n)
+}
+
+// LCX gaz tanimlayicisi algisi: TEK yer (estimateBatchCallGas ve assertLcxOpWithinTxCap AYNI kurali kullanir). YALNIZ listedeki
+// SON cagrinin `lcxGas`'i ve KENDI anahtarlarindan `standIn` (onizleme) ya da `fallback` (gonderim) tasiyorsa tanimlayicidir;
+// anahtar varligi sayilir, gecerlilik degil. `{}`, `{ hint }`, `null` ve baska bir cagrinin `lcxGas`'i tanimlayici sayilmaz.
+// ONCELIK (K34.2): nesne ikisini birden (`standIn` VE `fallback`) tasirsa GONDERIM anahtari kazanir: estimateBatchCallGas onu gonderim
+// sayar (olcer, yer tutucuya guvenmez) ve assertLcxOpWithinTxCap `fallback` anahtarini gorup toplami kapidan gecirir; ikisi AYNI
+// kurali kullanir. executeAtsTransfer ise `standIn` anahtarli her nesneyi (ikisi birlikte olsa da) reddeder (assertNoLcxPreviewOnSend).
+// Hicbir uretici ikisini birlikte vermez (buildLcxCalls reddeder); oncelik testle sabit (batchGas.test.js).
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
+function lcxDescriptorOf(list) {
+  const last = list.length > 0 ? list[list.length - 1] : null
+  const d = last && last.lcxGas
+  if (!d || typeof d !== 'object') return null
+  return hasOwn(d, 'standIn') || hasOwn(d, 'fallback') ? d : null
+}
+
+// Gonderilecek cagri listesi: TEK kural. `calls` bos olmayan bir diziyse o, degilse tekil `call`. quoteAtsTransfer'in ve
+// executeAtsTransfer'in opCalls'u ile executeAtsTransfer'in ILK ifadesi (assertNoLcxPreviewOnSend) ayni listeyi gorur: ilk ifade baska
+// bir liste denetleyemez (K43). Suzme (.filter(Boolean)) burada degildir: listeyi alan her fonksiyon kendi basina suzer
+// (assertNoLcxPreviewOnSend, assertLcxOpWithinTxCap, opCalls).
+function callListOf({ calls, call }) {
+  return Array.isArray(calls) && calls.length > 0 ? calls : [call]
 }
 
 // EntryPoint -> hesap.executeBatch tahmini (icsel 21.000 dusulmus) ya da null. YALNIZ hesabin kodu tam
@@ -218,6 +303,8 @@ export const DEPENDENT_CALL_GAS_FALLBACK = 1000000n
 
 // LCX takasi (swapSplit) cok bacakli/cok atlamali olabilir: 2026-11-20 BSC'de ~395.000 (approve + tek atlama
 // + native cikis, olculdu) ve ~635.000 (native girdi, 3 atlama, op'un tahmininden). 200.000 yetmez.
+// Bu sabit TANIMLAYICISIZ swap cagrisinin yedegidir; swap cagrisi `lcxGas` gonderim tanimlayicisi (`fallback`) tasiyorsa
+// estimateBatchCallGas calldata'dan turetilen o yedegi kullanir (bkz. utils/lcx/gas.js; LCX_SWAP_GAS_FLOOR buna esittir).
 export const LCX_SWAP_GAS_FALLBACK = 1000000n
 const LCX_ROUTER_SET = new Set(Object.values(LCX_ROUTERS).map((a) => a.toLowerCase()))
 const isLcxRouter = (to) => typeof to === 'string' && LCX_ROUTER_SET.has(to.toLowerCase())
@@ -271,6 +358,47 @@ function permanentError(message) {
   const err = new Error(message)
   err.permanent = true
   return err
+}
+
+// K25 -- ISLEM SINIRI KAPISI (spec 4.3.5'in olculen-figur karsiligi). Gonderim tanimlayicisi tasiyan batch'in bes gaz sinirinin
+// toplami (role dis handleOps gazini TAM bu toplam + 300.000 olarak kurar ve agin islem basi sinirina KISMAZ) lcxGasCap(zincir)'i
+// asarsa op tek islemde calismaz; capraz-zincirde ucret o noktada BSC'de coktan tahsil edilmis olurdu. Olculen figuru sikistirmak
+// da cozum degildir (takas ucretten sonra gazsiz kalirdi): tek guvenli sonuc ucretten ONCE reddir. Kapsam: YALNIZ listenin SON
+// cagrisinin `lcxGas`'i KENDI anahtari `fallback`'i tasiyorsa (gonderim tanimlayicisi; `{}`, `{ hint }` ve onizleme `{ standIn }`
+// sayilmaz); tanimlayicisiz batch'ler bayt bayt bugunku gibi: kontrol yok, yeni hata yok. `lcxGasCap` tek tablodur; hicbir sabit
+// ya da formul ayarlanmaz. Eksik paymaster siniri 0 sayilir. executeAtsTransfer bunu gaz sinirlari kesinlestikten hemen sonra,
+// ilk /quote'tan ve bootstrap'te birinci sendOneOp'tan ONCE cagirir.
+export const ATS_OP_ABOVE_TX_CAP = 'ATS_OP_ABOVE_TX_CAP'
+
+// K34.2 -- ONIZLEME TANIMLAYICISI GONDERIM YOLUNA GIREMEZ. `{ standIn }` yer tutucudur: tum-batch ve router tahmini yapilmaz, K25 kapisi
+// bakmaz; ucreti alinip iletilen bir op'un tek takas butcesi o yer tutucu olurdu. executeAtsTransfer bunu HICBIR sey istenmeden
+// (gaz tahmini, /quote, /sponsor, /relay, nonce, onProgress, makbuz) kalici hata ile reddeder. Hata `code` tasir: yalniz LCX tanimlayicisi
+// olan batch'te cikabilir (buildLcxCalls disinda hicbir cagiran `lcxGas` uretmez), yani LCX disi hicbir tuketici onu goremez. Onizleme
+// yolu (quoteAtsTransfer, ucret onizlemesi) `standIn`'i kabul etmeye DEVAM eder. Anahtar varligi sayilir: `standIn` degeri gecersiz
+// ya da `fallback` ile birlikte olsa da reddedilir; miras alinan anahtar tanimlayici degildir (lcxDescriptorOf: hasOwn).
+export const ATS_PREVIEW_ON_SEND = 'ATS_PREVIEW_ON_SEND'
+export function assertNoLcxPreviewOnSend({ calls }) {
+  const lcx = lcxDescriptorOf((calls || []).filter(Boolean))
+  if (!lcx || !hasOwn(lcx, 'standIn')) return
+  const err = permanentError('onizleme tanimlayicisi gonderim yoluna giremez; gonderilmedi')
+  err.code = ATS_PREVIEW_ON_SEND
+  throw err
+}
+
+const OP_GAS_LIMIT_FIELDS = [
+  'callGasLimit', 'verificationGasLimit', 'preVerificationGas', 'paymasterVerificationGasLimit', 'paymasterPostOpGasLimit',
+]
+export function assertLcxOpWithinTxCap({ gas, calls, chainId }) {
+  const lcx = lcxDescriptorOf((calls || []).filter(Boolean))
+  if (!lcx || !hasOwn(lcx, 'fallback')) return
+  let total = 0n
+  for (const k of OP_GAS_LIMIT_FIELDS) total += BigInt(gas?.[k] ?? 0n)
+  const cap = lcxGasCap(Number(chainId)) // executeAtsTransfer'in geri kalani gibi Number(chainId): '0x2105' ile ' 8453' ayni agdir
+  if (total > cap) {
+    const err = permanentError(`ATS islemi agin islem sinirina sigmiyor (${total} > ${cap}); gonderilmedi`)
+    err.code = ATS_OP_ABOVE_TX_CAP
+    throw err
+  }
 }
 
 // Sifir-native hesapta `from` verilen bir estimateGas bazi RPC'lerde "insufficient funds"
@@ -536,7 +664,11 @@ export function assertQuoteWithinApproval({ freshFee, approvedFee, approvedCommi
     // GERCEK tavan yazilir. Eski mesaj `approvedFee`'yi yaziyordu ama karsilastirma
     // `approvedFee * 1.25` ileydi; teshiste sahte bir "tam 1.5x" oruntusu uretip gercek
     // payi gizliyordu.
-    throw permanentError(`ATS ucreti onaylanan tutari asti (${freshFee} > ${ceiling})`)
+    const err = permanentError(`ATS ucreti onaylanan tutari asti (${freshFee} > ${ceiling})`)
+    // `code` YOK (K34.1). Arka plan ogrenen taban `atsFeeCeiling` alaniyla tanir; `callGasLimit`'i gaz nesnesini bilen
+    // executeAtsTransfer ekler (tagCeiling).
+    err.atsFeeCeiling = {}
+    throw err
   }
 }
 
@@ -641,7 +773,7 @@ export async function quoteAtsTransfer({ chainId, rpcUrl, address, call, calls, 
   const region = resolveCommissionRegion(status, chainId)
   const { amount: commissionAmount, treasury: commissionTreasury } = readCommission(status)
 
-  const opCalls = (Array.isArray(calls) && calls.length > 0 ? calls : [call]).filter(Boolean)
+  const opCalls = callListOf({ calls, call }).filter(Boolean)
 
   // Ekran ve gonderim AYNI callData ile AYNI soruyu sormak zorundadir: aksi halde ekranda
   // gosterilen komisyon ve maxAtsSellRaw tavani, gonderimde kurulan batch ile ayrisir.
@@ -1802,6 +1934,9 @@ export async function executeAtsTransfer({
   privateKey, chainId, rpcUrl, call, calls, quoted, onProgress, onRelayed, onUserOp, opKind = 'transfer',
   fixedNonce = null,
 }) {
+  // K34.2: onizleme tanimlayicisi ({ standIn }) gonderim yoluna giremez; hicbir sey istenmeden (/status dahil) ve hicbir sey
+  // imzalanmadan durur. Liste, asagidaki opCalls ile AYNI yardimciyla (callListOf) kurulur.
+  assertNoLcxPreviewOnSend({ calls: callListOf({ calls, call }) })
   const cfg = getAtsConfig(chainId)
   if (!cfg) throw new Error('ATS not enabled for chain')
 
@@ -1841,7 +1976,7 @@ export async function executeAtsTransfer({
   // ve bayat bir tutar dogrudan commission-missing demektir.
   const region = resolveCommissionRegion(status, chainId)
   const { amount: commissionAmount, treasury: commissionTreasury } = readCommission(status)
-  const opCalls = (Array.isArray(calls) && calls.length > 0 ? calls : [call]).filter(Boolean)
+  const opCalls = callListOf({ calls, call }).filter(Boolean)
   if (opCalls.length === 0) throw new Error('gonderilecek cagri yok')
 
   const buildMain = (commission, treasury) => buildOpCallData({
@@ -1875,6 +2010,20 @@ export async function executeAtsTransfer({
     // tahmini zaten tabanin ustundeyse bu bir sey degistirmez.
     minCallGas: mode === 'bootstrap' ? MIN_BOOTSTRAP_CALL_GAS : 0n,
   })
+
+  // K25: gaz sinirlari BURADA kesinlesir. Gonderim tanimlayicisi tasiyan batch'in bes siniri toplami op'un islem sinirina
+  // sigmiyorsa ilk /quote'tan (ve bootstrap'te birinci sendOneOp'tan) ONCE dur: paymaster'a hicbir istek gitmez, makbuz
+  // yazilmaz, hicbir sey imzalanmaz. sendOneOp'un icine KONMAZ: makbuzla yeniden sunulan eski op kendi kayitli gazini kullanir,
+  // kapi yeni basisin TAZE gazina bakar (kapali-basarisiz; makbuz yerinde kalir). Bootstrap'te iki op ayni `gas`'i paylasir.
+  assertLcxOpWithinTxCap({ gas, calls: opCalls, chainId })
+  // Ucret tavani asimi (atsFeeCeiling alani) bu op'un callGasLimit'ini tasir; isaret yazilamasa da AYNI hata firlatilir (K38.4).
+  const tagCeiling = (e) => {
+    try {
+      const c = atsFeeCeilingOf(e)
+      if (c && c.callGasLimit === undefined) c.callGasLimit = String(gas.callGasLimit)
+    } catch { /* isaret yazilamadi (donmus nesne, firlatan erisimci, Proxy): gercek hata yine firlatilir */ }
+    throw e
+  }
 
   const shared = {
     client, provider, signer, entryPoint, cfg, gas, maxPriorityFeePerGas, chainId,
@@ -1919,7 +2068,7 @@ export async function executeAtsTransfer({
       approvedFee: quoted && quoted.transferFee,
       approvedCommission: quoted && quoted.commissionFee,
       bootstrapBudget,
-    })
+    }).catch(tagCeiling)
     ops.push(r)
     if (r.success !== true) throw new Error('kurulum islemi basarisiz; transfer gonderilmedi')
     // Delegasyon op1 ile zincire yazildi.
@@ -1946,7 +2095,7 @@ export async function executeAtsTransfer({
     expectedMode: mode === 'bootstrap' ? 'normal' : mode,
     approvedFee: quoted && quoted.transferFee,
     approvedCommission: quoted && quoted.commissionFee,
-  })
+  }).catch(tagCeiling)
   ops.push(r2)
   if (r2.success !== true) {
     // Cagiran (gizli iade) zincirdeki sonucu AYIRT edebilsin: opSuccess false = op zincirde revert oldu (islem OLMADI, ucret

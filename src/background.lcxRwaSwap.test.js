@@ -5,9 +5,11 @@ import { createVault, deriveMasterKey, randBytes } from './utils/crypto-utils'
 import { derivePrivateAccount } from './utils/privacy/privateAccount'
 import { heavyBackgroundTimeouts } from './test-utils/heavyBackgroundTimeouts.js'
 import { LCX_STOCK_ROWS_KEY } from './utils/lcx/stockRows'
+import { LcxRefusalError } from './utils/lcx/client'
 import { BSTOCKS } from './data/bStocks'
 import rwaBuyFx from './utils/lcx/fixtures/rwa-quote-base.json'
 import rwaNativeBuyFx from './utils/lcx/fixtures/rwa-quote-base-native-buy.json'
+import settleDoc from './utils/lcx/fixtures/settle-bodies.json'
 
 // Tum background.js'i ayaga kaldiran dosya: yukluyken 15 sn yetmiyor (T28, test-utils/heavyBackgroundTimeouts.js).
 heavyBackgroundTimeouts()
@@ -530,42 +532,86 @@ describe('SWAP RWA: alimda kapi', () => {
 })
 
 describe('ATS_SWAP_FEE_QUOTE RWA', () => {
-    it('7. lcxKind rwa: ayni kayit + kapi + prepareLcxSwap yolundan quoteAtsTransfer a [approve, swapSplit] gider', async () => {
+    // Onizleme build ETMEZ (spec 4.4.1): quoteAtsTransfer a yer tutuculu takas gider. usdIn: 10 -> maker olasi degil; beklenen standIn
+    // (12 sicrama x 400 bin) T14 listeyi doldurunca da 4_800_000n kalir (usdIn'siz ERC-20 onizlemesi 7_700_000n olurdu).
+    it('7. lcxKind rwa: ayni kayit + kapi + prepareLcxSwap yolundan quoteAtsTransfer a [approve, yer tutucu takas] gider; build istenmez', async () => {
         await boot()
-        const q = await seeded('buy')
+        const q = await seeded('buy', { quote: { usdIn: 10 } })
 
         const res = await bg.call(feeMsg({ lcxQuote: q }))
 
-        expect(res).toMatchObject({ success: true, transferFee: '1000' })
+        expect(res).toMatchObject({ success: true, transferFee: '1000', estimated: true })
         expect(h.issuerGate).toHaveBeenCalledWith({ issuer: 'coinbase' })
-        expect(h.buildMock).toHaveBeenCalledWith({ kind: 'rwa', quoteId: q.quoteId, recipient: A.address, slippageBps: 50 })
+        expect(h.buildMock).not.toHaveBeenCalled()
         expect(h.quoteAts).toHaveBeenCalledTimes(1)
         const arg = h.quoteAts.mock.calls[0][0]
-        const b = await h.buildMock.mock.results[0].value
         expect(arg).toMatchObject({ chainId: 8453, address: A.address, opKind: 'swap' })
         expect(arg.calls).toEqual([
             { to: USDC, value: 0n, data: approveData(ROUTER_A, 2_000_000n) },
-            { to: ROUTER_A, value: 0n, data: b.tx.data },
+            { to: ROUTER_A, value: 0n, data: '0x', lcxGas: { standIn: 4_800_000n } },
         ])
         noMaxApproval(arg.calls)
         expect(h.buildSwapCalls).not.toHaveBeenCalled()
         expectNothingSigned()
     })
 
-    it('7a. satis: kapi cagrilmaz; calls [hisse onayi, swapSplit]', async () => {
+    it('7a. satis: kapi cagrilmaz; calls [hisse onayi, yer tutucu takas]; build istenmez', async () => {
         await boot()
-        const q = await seeded('sell')
+        const q = await seeded('sell', { quote: { usdIn: 10 } })
 
         const res = await bg.call(feeMsg({ dir: 'sell', lcxQuote: q }))
 
-        expect(res.success).toBe(true)
+        expect(res).toMatchObject({ success: true, estimated: true })
         expect(h.issuerGate).not.toHaveBeenCalled()
         expect(h.gate).not.toHaveBeenCalled()
-        const b = await h.buildMock.mock.results[0].value
+        expect(h.buildMock).not.toHaveBeenCalled()
         expect(h.quoteAts.mock.calls[0][0].calls).toEqual([
             { to: TSLAC, value: 0n, data: approveData(ROUTER_A, 500_000n) },
-            { to: ROUTER_A, value: 0n, data: b.tx.data },
+            { to: ROUTER_A, value: 0n, data: '0x', lcxGas: { standIn: 4_800_000n } },
         ])
+    })
+
+    // Spec 4.4.6: "20 onizleme sifir build" her dosyada ve her girdi biciminde ayrica dogrulanir (burada rwa alim: kayit + kapi her onizlemede, build hic).
+    it('20 onizleme sifir build', async () => {
+        await boot()
+        const q = await seeded('buy', { quote: { usdIn: 10 } })
+
+        for (let i = 0; i < 20; i += 1) {
+            expect(await bg.call(feeMsg({ lcxQuote: q })), `onizleme ${i}`).toMatchObject({ success: true, transferFee: '1000', estimated: true })
+        }
+
+        expect(h.buildMock).not.toHaveBeenCalled()
+        expect(h.quoteAts).toHaveBeenCalledTimes(20)
+        // quoteAtsTransfer sahtesine tanimlayici ULASTI (bir katman { to, value, data } a cevirseydi sessizce kaybolurdu); learnedTotal anahtari yok.
+        for (const [arg] of h.quoteAts.mock.calls) {
+            expect(arg.calls).toEqual([
+                { to: USDC, value: 0n, data: approveData(ROUTER_A, 2_000_000n) },
+                { to: ROUTER_A, value: 0n, data: '0x', lcxGas: { standIn: 4_800_000n } },
+            ])
+            expect(Object.keys(arg.calls.at(-1).lcxGas)).toEqual(['standIn'])
+        }
+        expect(h.providerCall).toHaveBeenCalledTimes(20) // izin her onizlemede zincirden okunur
+        expect(h.stocksMock).not.toHaveBeenCalled() // yurutmede LCX hisse listesine gidilmez
+        expect(h.buildSwapCalls).not.toHaveBeenCalled()
+        expectNothingSigned()
+    })
+
+    // Spec 4.4.6: "tek build" sayisi her dosyada ayrica dogrulanir (rwa icin kind 'rwa' bir lcxKind ve tohumlanmis kayit ister).
+    it('7f. 2 onizleme + 1 SWAP: build TAM 1 kez (yalniz SWAP), kind rwa ile', async () => {
+        await boot()
+        const q = await seeded('buy', { quote: { usdIn: 10 } })
+
+        expect(await bg.call(feeMsg({ lcxQuote: q }))).toMatchObject({ success: true, estimated: true })
+        expect(await bg.call(feeMsg({ lcxQuote: q }))).toMatchObject({ success: true, estimated: true })
+        expect(h.buildMock).not.toHaveBeenCalled()
+
+        const res = await bg.call(swapMsg({ mode: 'ats', lcxQuote: q }))
+
+        expect(res).toEqual({ success: true, hash: '0xuserop' })
+        expect(h.buildMock).toHaveBeenCalledTimes(1)
+        expect(h.buildMock).toHaveBeenCalledWith({ kind: 'rwa', quoteId: q.quoteId, recipient: A.address, slippageBps: 50 })
+        expect(h.quoteAts).toHaveBeenCalledTimes(2)
+        expect(h.executeAts).toHaveBeenCalledTimes(1)
     })
 
     it('7b. kayit yok -> { success:false, ...lcxErrorBody(LCX_REQUOTE) }; build, kapi ve quoteAtsTransfer cagrilmaz', async () => {
@@ -626,7 +672,8 @@ describe('SWAP RWA: build guvenligi', () => {
         expect(h.buildMock).toHaveBeenCalledTimes(1)
         expectNothingSigned()
         await settle()
-        expect(cards()[0]).toMatchObject({ status: 'error', meta: { errorCode: 'LCX_TX_MISMATCH' } })
+        // Imzadan once ret hayalet kart birakmaz (T13).
+        expect(cards()).toEqual([])
     })
 
     it('8b. build calldata si baska bir hisse tokeni aliyor (tokenOut) -> LCX_TX_MISMATCH field tokenOut; gonderim yok', async () => {
@@ -662,6 +709,108 @@ describe('SWAP RWA: build guvenligi', () => {
         expect(h.buildMock).not.toHaveBeenCalled()
         expect(h.providerCall).not.toHaveBeenCalled()
         expectNothingSigned()
+    })
+})
+
+// T9: slippage_mismatch hisse teklifinde de HER iki olayda (ilk: LCX_REQUOTE, ikinci: genel ret) teklif onbellegini siler; silme anahtari
+// kind ('rwa') ve teklifin LCX bicimli degerlerini tasir. GERCEK fetchLcxQuote (ve 18 sn lik onbellegi) calisir, yalniz HTTP sahtedir;
+// sunucuya kac kez gidildigi sayilir (background.lcxSwap.test.js ayni blok: swap ve stable).
+describe('SWAP RWA: slippage_mismatch teklif onbellegini siler (T9)', () => {
+    it('ilk VE tetiklenmis olay: sonraki SWAP_QUOTE sunucuya yeniden gider (2 sonra 3 cagri); hicbir sey imzalanmaz', async () => {
+        const server = vi.fn(async (_url, init) => {
+            const sent = JSON.parse(init.body)
+            const d = clone(rwaBuyFx.data)
+            d.quote.expiresAt = nowSec() + 100 // fikstur kaydi eski: bitis ANINDA hesaplanir
+            return { status: 200, json: async () => ({ success: true, kind: sent.kind, data: d }) }
+        })
+        h.quoteMock.mockImplementation((sent, opts) => keep.client.fetchLcxQuote(sent, { ...opts, fetchImpl: server }))
+        await boot()
+        keep.client._resetLcxCaches()
+        const first = await bg.call(quoteMsg('buy'))
+        expect(first.success).toBe(true)
+        expect(server).toHaveBeenCalledTimes(1)
+        // Pozitif kontrol: ayni istek onbellekten gelir, sunucuya gitmez.
+        await bg.call(quoteMsg('buy'))
+        expect(server).toHaveBeenCalledTimes(1)
+        const q = first.data.lcxQuote
+        expect(q.kind).toBe('rwa')
+        h.buildMock.mockRejectedValue(new LcxRefusalError('slippage_mismatch'))
+
+        // ilk olay: LCX_REQUOTE, onbellek silinir
+        expect(await bg.call(swapMsg({ mode: 'ats', lcxQuote: q }))).toEqual({ error: 'LCX_REQUOTE', code: 'LCX_REQUOTE' })
+        expect((await bg.call(quoteMsg('buy'))).success).toBe(true)
+        expect(server).toHaveBeenCalledTimes(2)
+
+        // tetiklenmis olay: genel ret, onbellek yine silinir
+        expect(await bg.call(swapMsg({ mode: 'ats', lcxQuote: q }))).toEqual({ error: 'LCX_UNAVAILABLE', code: 'LCX_UNAVAILABLE', lcxCode: 'slippage_mismatch' })
+        expect((await bg.call(quoteMsg('buy'))).success).toBe(true)
+        expect(server).toHaveBeenCalledTimes(3)
+        expect(h.buildMock).toHaveBeenCalledTimes(2)
+        expectNothingSigned()
+    })
+})
+
+// T15 (spec 4.2.3 ve 5.4 madde 3): OTURMAMIS zincir uctan uca (K4: hisse satisi, ABD piyasasi kapali, kullanici 100 bps; iki yeniden
+// teklif sonunda uygulanan 85 hala istenen 88'in altinda, sinir doldu ve son cevap kabul edilir). GERCEK oturtma dongusu (fetchLcxQuote)
+// kayitli LCX cevaplariyla kosar, yalniz HTTP sahtedir; sahte sunucu her cevabin KOPYASINDA expiresAt'i tazeler. Bantta olmayan bps
+// istenirse `misses`e yazar ve 500 doner (yanlis zincir sessiz gecmez). Donanimda yalniz TSLAC satiri vardir (DIRS / swapMsg / quoteMsg
+// TSLAC'a baglidir): NVDAC bu blokta katalog satiri olarak eklenir, yoksa teklif hic kurulmazdi.
+describe('SWAP RWA: oturtma uctan uca (kayitli zincir, K4)', () => {
+    const NVDAC = getAddress('0xb20000000000000000000078ee7ce2fE4908108C')
+    const NVDAC_ROW = { ...TSLAC_ROW, address: NVDAC, symbol: 'NVDAC', name: 'NVIDIA (Coinbase Tokenized Stocks)', underlying: 'NVDA' }
+
+    it('gosterilen = zorlanan = calldata: oturmamis (K4)', async () => {
+        const c = settleDoc.cases['rwa-nvdac-sell-u100-closed']
+        const seen = []
+        const misses = []
+        const fetchImpl = vi.fn(async (_url, init) => {
+            const sent = JSON.parse(init.body)
+            seen.push(sent.slippageBps)
+            const file = c.tape[String(sent.slippageBps)]
+            if (!file) {
+                misses.push(sent.slippageBps)
+                return { status: 500, ok: false, json: async () => ({ success: false }) }
+            }
+            const d = clone(settleDoc.bodies[file].data)
+            d.quote.expiresAt = nowSec() + 60
+            return { status: 200, ok: true, json: async () => ({ success: true, kind: sent.kind, data: d }) }
+        })
+        await boot(A, { rows: { ...storedRows(), rows: [TSLAC_ROW, NVDAC_ROW] } })
+        keep.client._resetLcxCaches() // keep.client ilk boot'tan sonra dolar
+        h.quoteMock.mockImplementation((sent, opts) => keep.client.fetchLcxQuote(sent, { fetchImpl, ...opts }))
+
+        const msg = { chainId: 8453, inTokenAddress: NVDAC, outTokenAddress: USDC, amount: '0.6543568', slippage: 1, lcxKind: 'rwa', side: 'sell' }
+        const quoted = await bg.call({ type: 'SWAP_QUOTE', message: msg })
+
+        // Sunucu 3 teklif gordu (100 -> 91 -> 88); bantta olmayan istek yok. Son cevabin kayma uygulamasi 85 < istenen 88: oturmadi.
+        expect(quoted.success).toBe(true)
+        expect(misses).toEqual([])
+        expect(seen).toEqual([100, 91, 88])
+        const lcxQuote = quoted.data.lcxQuote
+        expect(lcxQuote).toMatchObject({ kind: 'rwa', slippageBps: 88, minOut: '98973053' })
+        expect(quoted.data.minimumReceived).toBe('98.973053')
+        // Kayitli blok en az ciktisi (rwa.minOut) calldata'dan YUKSEKTIR: koruma zemini blok degeri DEGIL lcxQuote.minOut'tur.
+        const blockMinOut = BigInt(settleDoc.bodies[c.tape['88']].data.rwa.minOut)
+        expect(blockMinOut).toBe(99_003_009n)
+        expect(BigInt(lcxQuote.minOut)).toBeLessThan(blockMinOut)
+
+        // Calldata en az ciktisi gosterilen (lcxQuote.minOut): blok degerinin ALTINDA olsa da kabul; build TEK kez, OTURMAMIS 88 ile.
+        h.buildMock.mockImplementation(async () => buildFor(lcxQuote, { minAmountOut: 98_973_053n }))
+        const swapMessage = { type: 'SWAP', message: { index: 0, ...msg, lcxQuote } }
+        const res = await bg.call(swapMessage)
+
+        expect(res.success).toBe(true)
+        expect(h.buildMock).toHaveBeenCalledTimes(1)
+        expect(h.buildMock).toHaveBeenCalledWith({ kind: 'rwa', quoteId: lcxQuote.quoteId, recipient: A.address, slippageBps: 88 })
+        expect(seen).toEqual([100, 91, 88]) // yurutme LCX'e yeni teklif sormadi
+
+        // Zemin tam lcxQuote.minOut: bir birim bile gevsek calldata LCX_TX_MISMATCH(minOut) ile reddedilir, hicbir sey gonderilmez.
+        h.sendTx.mockClear()
+        h.buildMock.mockImplementation(async () => buildFor(lcxQuote, { minAmountOut: BigInt(lcxQuote.minOut) - 1n }))
+        const loose = await bg.call(swapMessage)
+
+        expect(loose).toMatchObject({ error: 'LCX_TX_MISMATCH', code: 'LCX_TX_MISMATCH', field: 'minOut' })
+        expect(h.sendTx).not.toHaveBeenCalled()
     })
 })
 

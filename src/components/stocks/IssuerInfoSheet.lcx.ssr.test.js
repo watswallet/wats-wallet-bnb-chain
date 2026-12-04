@@ -121,7 +121,7 @@ describe('IssuerInfoSheet.vue -- dinamik sutunlar (test 5)', () => {
         expect(text(ondo)).toContain('Only BNB Smart Chain')
         expect(text(ondo)).toContain(HOW_EN)
         expect(text(ondo)).toContain(CLOSED_EN)
-        expect(text(ondo)).toContain('Tokenized stock via LCX') // kart basligi alt metni (stockIssuer.sub.lcx)
+        expect(text(ondo)).toContain('Tokenized stock via LCX Liberty DEX') // kart basligi alt metni (stockIssuer.sub.lcx)
         expect(text(ondo)).toContain('Ondo')
         const many = await sheet({ issuers: ['coinbase'], lcxNetworks: { coinbase: 'Ethereum, Base' } })
         expect(text(card(many, 'coinbase'))).toContain('Ethereum, Base')

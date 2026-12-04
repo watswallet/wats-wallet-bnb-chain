@@ -30,6 +30,7 @@ const expectedMock = vi.fn()  // bugunku (yedek) yol: MultiChainSwapManager#getE
 const decimalsMock = vi.fn()  // MultiChainSwapManager#getTokenDecimals
 const eligibleSpy = vi.fn()   // utils/lcx/select lcxEligible (gercek mantik, yalniz cagri izlenir)
 const gateMock = vi.fn()      // ilk alim kapisi: hisse CIKTILI teklif once kapidan gecer (stockGate/gate evaluate)
+const evictMock = vi.fn()     // utils/lcx/client evictLcxStablecoins (not_a_stablecoin retinde liste onbellegini siler)
 
 vi.mock('./utils/lcx/client', async (importOriginal) => {
     keep.client ??= await importOriginal()
@@ -37,6 +38,7 @@ vi.mock('./utils/lcx/client', async (importOriginal) => {
         ...keep.client,
         fetchLcxQuote: (...a) => quoteMock(...a),
         fetchLcxStablecoins: (...a) => stablesMock(...a),
+        evictLcxStablecoins: (...a) => evictMock(...a),
     }
 })
 vi.mock('./utils/lcx/select', async (importOriginal) => {
@@ -108,7 +110,7 @@ const msg = (over = {}) => ({
 const stableMsg = (over = {}) => msg({ inTokenAddress: USDC, outTokenAddress: USDT, amount: '2', ...over })
 
 beforeEach(() => {
-    for (const m of [quoteMock, stablesMock, expectedMock, decimalsMock, eligibleSpy, gateMock]) m.mockReset()
+    for (const m of [quoteMock, stablesMock, expectedMock, decimalsMock, eligibleSpy, gateMock, evictMock]) m.mockReset()
     flag.on = true
     gateMock.mockResolvedValue({ ok: true })
     expectedMock.mockResolvedValue(LEGACY)
@@ -149,7 +151,7 @@ describe('SWAP_QUOTE: LCX yolu secimi', () => {
         expect(quoteMock).toHaveBeenCalledTimes(1)
         expect(quoteMock).toHaveBeenCalledWith({
             kind: 'swap', chainId: 8453, tokenIn: NATIVE, tokenOut: USDC, amountIn: '1000000000000000', slippageBps: 50,
-        })
+        }, { budgetMs: expect.any(Number) })
         expect(res.success).toBe(true)
         expect(res.data.routerType.name).toBe('lcx')
         expect(res.data.lcxQuote.quoteId).toBeTruthy()
@@ -166,7 +168,7 @@ describe('SWAP_QUOTE: LCX yolu secimi', () => {
 
         expect(quoteMock).toHaveBeenCalledWith({
             kind: 'stable', chainId: 8453, tokenIn: USDC, tokenOut: USDT, amountIn: '2000000', slippageBps: 50,
-        })
+        }, { budgetMs: expect.any(Number) })
         expect(res.success).toBe(true)
         expect(res.data.routerType.name).toBe('lcx')
         expect(res.data.lcxQuote.kind).toBe('stable')
@@ -185,9 +187,9 @@ describe('SWAP_QUOTE: LCX yolu secimi', () => {
         expect(res.success).toBe(true)
     })
 
-    it('4. LcxUnavailableError (quota_exceeded, timeout): bugunku yol, yanit onun verisi, kullaniciya hata yok', async () => {
+    it('4. LcxUnavailableError (quota_exceeded, timeout, settle_timeout): bugunku yol, yanit onun verisi, kullaniciya hata yok', async () => {
         await boot()
-        for (const reason of ['quota_exceeded', 'timeout']) {
+        for (const reason of ['quota_exceeded', 'timeout', 'settle_timeout']) {
             expectedMock.mockClear()
             quoteMock.mockReset()
             quoteMock.mockRejectedValue(new LcxUnavailableError(reason))
@@ -617,5 +619,116 @@ describe('SWAP_QUOTE: LCX cagri yeri sozlesmesi', () => {
         await bg.call(msg({ amount: '0.0010000000000000009' }))
 
         expect(quoteMock.mock.calls[0][0].amountIn).toBe('1000000000000000')
+    })
+})
+
+// T15 (spec 4.5): genel takas SOGUK YOLUNUN tek butcesi (QUOTE_PATH_BUDGET_MS = 8000: liste + teklif) ve not_a_stablecoin retinde
+// stablecoin listesi onbelleginin silinmesi. Saat boot()'tan SONRA Date.now casusuyla kurulur (boot gercek saatle calisir); liste
+// sahtesi (ya da ondalik okumasi) saati ilerletir. Ag yok: olculen yalniz LCX istemcisine giden ARGUMANLAR ve evict cagrisidir.
+describe('SWAP_QUOTE: soguk yol butcesi ve not_a_stablecoin liste onbellegi (T15)', () => {
+    let t
+    const clock = () => {
+        t = Date.now()
+        vi.spyOn(Date, 'now').mockImplementation(() => t)
+    }
+    const slowList = (ms) => stablesMock.mockImplementation(async () => { t += ms; return STABLES() })
+
+    it('stable cift, liste 5000 ms surdu: listeye { timeoutMs: 5000 }, teklife { budgetMs: 3000 }', async () => {
+        quoteMock.mockImplementation(async () => clone(stableQuote.data))
+        await boot()
+        clock()
+        slowList(5000)
+
+        const res = await bg.call(stableMsg())
+
+        expect(res.success).toBe(true)
+        expect(stablesMock).toHaveBeenCalledTimes(1)
+        expect(stablesMock.mock.calls[0]).toEqual([{ timeoutMs: 5000 }])
+        expect(quoteMock.mock.calls[0][1]).toEqual({ budgetMs: 3000 })
+    })
+
+    it('hizli liste (saat ilerlemez): liste { timeoutMs: 5000 } (LCX_TIMEOUT_MS.list), teklif tum 8000 ms', async () => {
+        quoteMock.mockImplementation(async () => clone(stableQuote.data))
+        await boot()
+        clock()
+
+        await bg.call(stableMsg())
+
+        expect(stablesMock.mock.calls[0]).toEqual([{ timeoutMs: 5000 }])
+        expect(quoteMock.mock.calls[0][1]).toEqual({ budgetMs: 8000 })
+    })
+
+    it('liste 7500 ms surdu: kalan 500 ms 1000 ms tabanina cekilir', async () => {
+        quoteMock.mockImplementation(async () => clone(stableQuote.data))
+        await boot()
+        clock()
+        slowList(7500)
+
+        await bg.call(stableMsg())
+
+        expect(stablesMock.mock.calls[0]).toEqual([{ timeoutMs: 5000 }])
+        expect(quoteMock.mock.calls[0][1]).toEqual({ budgetMs: 1000 })
+    })
+
+    it('native cift: stablecoin listesi istenmez, teklif tum 8000 ms', async () => {
+        await boot()
+        clock()
+
+        await bg.call(msg())
+
+        expect(stablesMock).not.toHaveBeenCalled()
+        expect(quoteMock).toHaveBeenCalledTimes(1)
+        expect(quoteMock.mock.calls[0][1]).toEqual({ budgetMs: 8000 })
+    })
+
+    it('saat, ondalik (RPC) okumalarindan SONRA baslar: 3 sn suren okuma butceden dusmez', async () => {
+        quoteMock.mockImplementation(async () => clone(stableQuote.data))
+        await boot()
+        clock()
+        decimalsMock.mockImplementation(async () => { t += 3000; return 6 })
+
+        await bg.call(stableMsg())
+
+        expect(decimalsMock).toHaveBeenCalled()
+        expect(stablesMock.mock.calls[0]).toEqual([{ timeoutMs: 5000 }])
+        expect(quoteMock.mock.calls[0][1]).toEqual({ budgetMs: 8000 })
+    })
+
+    it('not_a_stablecoin: LCX_REFUSED gosterilir, liste onbellegi TEK kez silinir, kendi router yolu CAGRILMAZ', async () => {
+        quoteMock.mockRejectedValue(new LcxRefusalError('not_a_stablecoin'))
+        await boot()
+
+        const res = await bg.call(stableMsg())
+
+        expect(res.code).toBe('LCX_REFUSED')
+        expect(res.lcxCode).toBe('not_a_stablecoin')
+        expect(typeof res.error).toBe('string')
+        expect(res.success).toBeUndefined()
+        expect(evictMock).toHaveBeenCalledTimes(1)
+        expect(evictMock).toHaveBeenCalledWith()
+        expect(expectedMock).not.toHaveBeenCalled()
+    })
+
+    it.each(['off_peg', 'no_route', 'use_rwa'])('%s: LCX_REFUSED, liste onbellegi silinmez', async (code) => {
+        quoteMock.mockRejectedValue(new LcxRefusalError(code))
+        await boot()
+
+        const res = await bg.call(stableMsg())
+
+        expect(res.code).toBe('LCX_REFUSED')
+        expect(res.lcxCode).toBe(code)
+        expect(evictMock).not.toHaveBeenCalled()
+        expect(expectedMock).not.toHaveBeenCalled()
+    })
+
+    it('LcxUnavailableError settle_timeout: liste onbellegi silinmez, kendi router verisi doner (gevsek ilk teklif asla gosterilmez)', async () => {
+        quoteMock.mockRejectedValue(new LcxUnavailableError('settle_timeout'))
+        await boot()
+
+        const res = await bg.call(stableMsg())
+
+        expect(res).toEqual({ success: true, data: LEGACY })
+        expect(evictMock).not.toHaveBeenCalled()
+        expect(expectedMock).toHaveBeenCalledTimes(1)
     })
 })

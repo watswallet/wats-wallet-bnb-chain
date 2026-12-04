@@ -215,7 +215,8 @@ const eng = computed(() => props.engine ?? cowEngine)
 const isTx = computed(() => eng.value.hasOrderLifecycle === false)
 const errorKeyOf = (code) => eng.value.errorKey(code)
 
-// Bu hatalarda teklif ARTIK gecersizdir: katman kapanir, teklif yenilenir (eski sayilarla imza yolu yok).
+// Bu hatalarda teklif ARTIK gecersizdir: katman kapanir, teklif yenilenir (eski sayilarla imza yolu yok). Motorun build reddi kodlari da (closesOnRefusal)
+// ayni yoldan kapanir: imzadan once reddedilen teklif yanmistir, "tekrar dene" cumlesi YENI teklifle baslar.
 const CLOSING_CODES = new Set(['QUOTE_EXPIRED', 'QUOTE_NOT_FOUND', 'QUOTE_USED', 'ACCOUNT_CHANGED', 'PERMIT_DOMAIN_MISMATCH', 'APPROVAL_REQUIRED', 'STOCK_GATE'])
 const STABLE_PAY = new Set(['USDC', 'USDT']) // ortalama fiyat yalniz dolar sabit odeme tokeninde anlamli
 // Emir suresi dolmasi PARA CIKMADI demektir: kirmizi degil nötr/amber.
@@ -455,7 +456,7 @@ async function sign() {
     }
     // Yalniz kapali kume kodu gosterilir; ic mesaj/detail ASLA.
     const code = res && res.ok === false && typeof res.code === 'string' && isEngineCode(res.code) ? res.code : 'UNKNOWN'
-    if (CLOSING_CODES.has(code)) {
+    if (CLOSING_CODES.has(code) || eng.value.closesOnRefusal?.(code) === true) {
         props.quote.refresh()
         emit('expired', { code })
         return

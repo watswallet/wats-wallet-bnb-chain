@@ -386,20 +386,20 @@ describe('IssuerSwitch.vue -- LCX ihraccilari (Gorev 10)', () => {
         const en = await html({ options: optionsFor(), selected: 'bstocks' }, 'en')
         expect(en).toContain('Binance · BNB Smart Chain · pool swap')
         expect(en).toContain('Backed · BNB Smart Chain · order-based')
-        expect(en).toContain('Tokenized stock via LCX')
+        expect(en).toContain('Tokenized stock via LCX Liberty DEX')
         expect(en.match(/data-issuer-option-sub/g) ?? []).toHaveLength(3)
         const tr = await html({ options: optionsFor(), selected: 'bstocks' }, 'tr')
         expect(tr).toContain('Binance · BNB Smart Chain · havuzdan takas')
-        expect(tr).toContain('LCX üzerinden tokenize hisse')
+        expect(tr).toContain('LCX Liberty DEX üzerinden tokenize hisse')
         // bStocks / xStocks alt metni LCX metnini tasimaz
-        expect(en.match(/Tokenized stock via LCX/g)).toHaveLength(1)
+        expect(en.match(/Tokenized stock via LCX Liberty DEX/g)).toHaveLength(1)
     })
 
     it('ihracci adi bilinmiyorsa bas harfi buyuk kimlik; alt metin yine LCX (ham ceviri anahtari ASLA gorunmez)', async () => {
         const foo = { issuer: 'foo-bar', row: { ...optionsFor()[2].row, issuer: 'foo-bar' } }
         const out = await html({ options: [optionsFor()[0], foo], selected: 'bstocks' })
         expect(out).toContain('Foo-bar')
-        expect(out).toContain('Tokenized stock via LCX')
+        expect(out).toContain('Tokenized stock via LCX Liberty DEX')
         expect(out).not.toContain('stockIssuer.')
     })
 
@@ -408,7 +408,7 @@ describe('IssuerSwitch.vue -- LCX ihraccilari (Gorev 10)', () => {
         const out = await html({ options: [optionsFor()[0], odd], selected: 'constructor' })
         expect(names(out)).toEqual(['bstocks', 'constructor'])
         expect(out).toContain('Constructor')
-        expect(out).toContain('Tokenized stock via LCX')
+        expect(out).toContain('Tokenized stock via LCX Liberty DEX')
         expect(out).not.toMatch(/stockIssuer\.|function|\[object/)
     })
 

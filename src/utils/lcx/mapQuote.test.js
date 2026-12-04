@@ -1,13 +1,15 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { formatUnits } from 'ethers'
-import { lcxSwapData } from './mapQuote.js'
-import { LcxUnavailableError } from './client.js'
+import { lcxSwapData, LCX_ROUTE_HOPS_MAX } from './mapQuote.js'
+import { LCX_GAS_MAX_HOPS } from './gas.js'
+import { LcxUnavailableError, fetchLcxQuote, _resetLcxCaches } from './client.js'
 import { LCX_NATIVE } from './routerGuard.js'
 import ethUsdc from './fixtures/quote-base-eth-usdc.json'
 import usdcWeth from './fixtures/quote-base-usdc-weth.json'
 import stableQuote from './fixtures/stable-quote-base-usdc-usdt.json'
 import rwaQuote from './fixtures/rwa-quote-base.json'
 import rwaSell from './fixtures/rwa-quote-base-sell.json'
+import settleDoc from './fixtures/settle-bodies.json'
 
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 const USDT = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2'
@@ -189,7 +191,11 @@ describe('lcxSwapData -- Swap.vue nin okudugu alanlar', () => {
 
     it('slippageTolerance kullanicinin sectigi yuzdeden: 0.5 -> "0.50%"', () => {
         expect(lcxSwapData(dataOf(ethUsdc), ETH_USDC).slippageTolerance).toBe('0.50%')
-        expect(lcxSwapData(dataOf(ethUsdc), { ...ETH_USDC, slippagePercent: 1 }).slippageTolerance).toBe('1.00%')
+        // Kullanici %1 (100 bps) istedi ve LCX da 100 uyguladi: kullanicinin yuzdesi gorunur (min(1, 100 / 100)).
+        const loose = dataOf(ethUsdc)
+        loose.quote.slippageBps = 100
+        loose.quote.output.minimumAmount = '1785868' // floor(1803908 * 0.99)
+        expect(lcxSwapData(loose, { ...ETH_USDC, slippagePercent: 1, slippageBps: 100 }).slippageTolerance).toBe('1.00%')
         expect(lcxSwapData(dataOf(ethUsdc), { ...ETH_USDC, slippagePercent: '0.3' }).slippageTolerance).toBe('0.30%')
     })
 
@@ -215,6 +221,8 @@ describe('lcxSwapData -- lcxQuote (yurutmeye AYNEN geri gelen yuk)', () => {
             slippageBps: 50,
             expiresAt: ethUsdc.data.quote.expiresAt,
             spender: ROUTER,
+            routeHops: 2,
+            usdIn: 1.8059047139620898,
         })
     })
 
@@ -285,26 +293,31 @@ describe('lcxSwapData -- lcxQuote (yurutmeye AYNEN geri gelen yuk)', () => {
     })
 
     describe('rwa (Bolum 2 icin simdiden)', () => {
-        it('fikstur: minOut data.rwa.minOut, slippageBps data.rwa.slippageBps', () => {
+        it('fikstur: minOut ve slippageBps quote un degerleridir (output.minimumAmount, slippageBps); fiksturde blokla ayni', () => {
             const data = dataOf(rwaQuote)
             const out = lcxSwapData(data, USDC_TSLA)
             expect(out.lcxQuote.kind).toBe('rwa')
-            expect(out.lcxQuote.minOut).toBe(data.rwa.minOut)
+            expect(out.lcxQuote.minOut).toBe(data.quote.output.minimumAmount)
             expect(out.lcxQuote.minOut).toBe('510712')
-            expect(out.lcxQuote.slippageBps).toBe(data.rwa.slippageBps)
+            expect(out.lcxQuote.slippageBps).toBe(data.quote.slippageBps)
+            // Kaynak quote tur; bu fiksturde blok degerleri tesadufen ayni (sonraki test ayirir).
+            expect(data.rwa.minOut).toBe(data.quote.output.minimumAmount)
+            expect(data.rwa.slippageBps).toBe(data.quote.slippageBps)
             expect(out.expectedOutput).toBe(formatUnits('513279', 8))
         })
 
-        it('rwa.minOut ve rwa.slippageBps quote nunkilerden FARKLIYSA rwa nunkiler kazanir; gosterilen minimumReceived da yurutulecek minOut', () => {
+        it('rwa: minOut ve slippageBps HER ZAMAN quote nunkilerdir (build parametresi, calldata en az ciktisi); blok yalniz dogrulanir', () => {
             const data = dataOf(rwaQuote)
-            data.rwa.minOut = '510000'
-            data.rwa.slippageBps = 77
-            // Kullanici %1 (100 bps) istedi: LCX'in 77'si ondan siki, 510000 >= floor(513279 * 0.99) = 508146.
+            data.quote.slippageBps = 100
+            data.quote.output.minimumAmount = '508146' // floor(513279 * 0.99)
+            data.rwa.slippageBps = 77 // uygulanan, istenenden (100) dusuk: gecerli (A <= B)
+            data.rwa.minOut = '510000' // >= minimumAmount: gecerli (blok quote tan gevsek olamaz)
+            // Kullanici %1 (100 bps) istedi.
             const out = lcxSwapData(data, { ...USDC_TSLA, slippagePercent: 1, slippageBps: 100 })
-            expect(out.lcxQuote.minOut).toBe('510000')
-            expect(out.lcxQuote.slippageBps).toBe(77)
-            expect(out.minimumReceived).toBe(formatUnits('510000', 8))
-            expect(data.quote.output.minimumAmount).not.toBe('510000')
+            expect(out.lcxQuote.minOut).toBe('508146')
+            expect(out.lcxQuote.slippageBps).toBe(100)
+            expect(out.minimumReceived).toBe(formatUnits('508146', 8))
+            expect(out.lcxQuote.minOut).not.toBe(data.rwa.minOut)
         })
 
         it('kind rwa degilken data.rwa dikkate alinmaz', () => {
@@ -691,8 +704,9 @@ describe('lcxSwapData -- alt sinir kullanicinin kaymasina bagli (C1) ve kayma ku
         expectBadQuote(() => lcxSwapData(mutated((d) => (d.quote.output.minimumAmount = '1'), stableQuote), USDC_USDT), 'minOut')
     })
 
-    it('rwa.minOut 1 -> bad_quote (minOut); kontrol output.amount a karsi', () => {
-        expectBadQuote(() => lcxSwapData(mutated((d) => (d.rwa.minOut = '1'), rwaQuote), USDC_TSLA), 'minOut')
+    it('rwa: output.minimumAmount 1 -> bad_quote (minOut, output.amount a karsi); rwa.minOut 1 (blok quote tan gevsek) -> bad_quote (rwa.minOut)', () => {
+        expectBadQuote(() => lcxSwapData(mutated((d) => (d.quote.output.minimumAmount = '1'), rwaQuote), USDC_TSLA), 'minOut')
+        expectBadQuote(() => lcxSwapData(mutated((d) => (d.rwa.minOut = '1'), rwaQuote), USDC_TSLA), 'rwa.minOut')
     })
 
     it('sinirin bir alti reddedilir, kendisi gecer (KULLANICININ bps i ile)', () => {
@@ -706,7 +720,7 @@ describe('lcxSwapData -- alt sinir kullanicinin kaymasina bagli (C1) ve kayma ku
         expect(lcxSwapData(mutated((d) => (d.quote.output.minimumAmount = '1992336'), stableQuote), USDC_USDT).lcxQuote.minOut).toBe('1992336')
         expectBadQuote(() => lcxSwapData(mutated((d) => (d.quote.output.minimumAmount = '1992335'), stableQuote), USDC_USDT), 'minOut')
         // RWA: floor(513279 * 0.995) = 510712; bir alti reddedilir.
-        expectBadQuote(() => lcxSwapData(mutated((d) => (d.rwa.minOut = '510711'), rwaQuote), USDC_TSLA), 'minOut')
+        expectBadQuote(() => lcxSwapData(mutated((d) => (d.quote.output.minimumAmount = '510711'), rwaQuote), USDC_TSLA), 'minOut')
     })
 
     it('output.amount 0 -> bad_quote (gosterilecek cikti yok)', () => {
@@ -728,7 +742,9 @@ describe('lcxSwapData -- alt sinir kullanicinin kaymasina bagli (C1) ve kayma ku
         expectBadQuote(() => lcxSwapData(mutated((d) => (d.quote.slippageBps = 51)), ETH_USDC), 'slippageBps')
         // Stable fikstur 30 uyguladi: kullanici 29 isterse LCX'inki daha genis.
         expectBadQuote(() => lcxSwapData(dataOf(stableQuote), { ...USDC_USDT, slippagePercent: 0.29, slippageBps: 29 }), 'slippageBps')
-        expectBadQuote(() => lcxSwapData(mutated((d) => (d.rwa.slippageBps = 51), rwaQuote), USDC_TSLA), 'slippageBps')
+        expectBadQuote(() => lcxSwapData(mutated((d) => (d.quote.slippageBps = 51), rwaQuote), USDC_TSLA), 'slippageBps')
+        // blok kaymasi quote.slippageBps (build parametresi) tan GENIS -> blok alan adiyla
+        expectBadQuote(() => lcxSwapData(mutated((d) => (d.rwa.slippageBps = 51), rwaQuote), USDC_TSLA), 'rwa.slippageBps')
     })
 
     it('LCX in uyguladigi kayma 0 -> bad_quote (slippageBps): yurutme 1 den kucugu reddeder, teklif de gostermez', () => {
@@ -736,5 +752,393 @@ describe('lcxSwapData -- alt sinir kullanicinin kaymasina bagli (C1) ve kayma ku
             d.quote.slippageBps = 0
             d.quote.output.minimumAmount = d.quote.output.amount
         }), ETH_USDC), 'slippageBps')
+    })
+})
+
+// ===== T9: kaynak HER turde son teklifin quote'u; blok (stable / rwa) zorunlu ve ondan ASLA gevsek degil; routeHops / usdIn =====
+describe('lcxSwapData -- oturtma kurallari (T9)', () => {
+    const mutated = (mutate, source) => {
+        const d = dataOf(source)
+        mutate(d)
+        return d
+    }
+    // Hata yoksa null; varsa bad_quote'un alan adi.
+    const fieldOf = (fn) => {
+        try {
+            fn()
+        } catch (e) {
+            expect(e).toBeInstanceOf(LcxUnavailableError)
+            expect(e.reason).toBe('bad_quote')
+            return e.field
+        }
+        return null
+    }
+    const settleBody = (file) => structuredClone(settleDoc.bodies[file].data)
+    const settleOpts = (name, over = {}) => {
+        const c = settleDoc.cases[name]
+        return {
+            kind: c.kind, chainId: c.chainId, tokenIn: c.tokenIn, tokenOut: c.tokenOut, amountIn: c.amountIn, inDecimals: c.inDecimals,
+            outDecimals: c.outDecimals, slippagePercent: c.userBps / 100, slippageBps: c.userBps, nativeSymbol: 'ETH', ...over,
+        }
+    }
+    // Sayisal DIZELER tam sayi sayilmaz (kural 1 ve 3 kati): Number('0x10') = 16, Number(' 5 ') = 5, Number('6.9e1') = 69 ...
+    const STRING_INTS = (n) => [String(n), ' 5 ', '0x10', '6.9e1', '5.0', '0005']
+    const BLOCKS = [
+        ['stablecoin', stableQuote, USDC_USDT],
+        ['rwa', rwaQuote, USDC_TSLA],
+    ]
+    // Her tur: [kind, fikstur, secenekler, blok adi (swap'ta yok)].
+    const KIND_ROWS = [
+        ['swap', ethUsdc, ETH_USDC, null],
+        ['stable', stableQuote, USDC_USDT, 'stablecoin'],
+        ['rwa', rwaQuote, USDC_TSLA, 'rwa'],
+    ]
+
+    describe('kural 2: blok zorunlu (stable -> data.stablecoin, rwa -> data.rwa); swap te aranmaz', () => {
+        it.each(BLOCKS)('%s: blok yok / nesne degil -> bad_quote (<blok>)', (name, fixture, opts) => {
+            for (const bad of [undefined, null, 'x', [], 5]) {
+                const data = mutated((d) => {
+                    if (bad === undefined) delete d[name]
+                    else d[name] = bad
+                }, fixture)
+                expect(fieldOf(() => lcxSwapData(data, opts)), String(bad)).toBe(name)
+            }
+        })
+
+        it('swap: blok aranmaz (blok olmayan govde gecer; bozuk blok da yok sayilir)', () => {
+            expect(() => lcxSwapData(dataOf(ethUsdc), ETH_USDC)).not.toThrow()
+            const hostile = mutated((d) => {
+                d.stablecoin = { slippageBps: 'x', minOut: 'y' }
+                d.rwa = 5
+            }, ethUsdc)
+            const out = lcxSwapData(hostile, ETH_USDC)
+            expect(out.lcxQuote.kind).toBe('swap')
+            expect(out.lcxQuote.minOut).toBe(ethUsdc.data.quote.output.minimumAmount)
+        })
+
+        it('swap bicimli govde (blok yok) kind stable / rwa istenirse reddedilir; bloklar capraz da okunmaz', () => {
+            expect(fieldOf(() => lcxSwapData(dataOf(usdcWeth), { ...USDC_WETH, kind: 'stable' }))).toBe('stablecoin')
+            expect(fieldOf(() => lcxSwapData(dataOf(usdcWeth), { ...USDC_WETH, kind: 'rwa' }))).toBe('rwa')
+            // stable govdesi kind rwa'ya, rwa govdesi kind stable'a uymaz: blok adi kind'dan gelir
+            expect(fieldOf(() => lcxSwapData(dataOf(stableQuote), { ...USDC_USDT, kind: 'rwa' }))).toBe('rwa')
+            expect(fieldOf(() => lcxSwapData(dataOf(rwaQuote), { ...USDC_TSLA, kind: 'stable' }))).toBe('stablecoin')
+        })
+    })
+
+    describe('kural 3: blok.slippageBps tam sayi, 1 <= A <= B (B = quote.slippageBps, kullanicinin bps i DEGIL)', () => {
+        it.each(BLOCKS)('%s: eksik / 0 / negatif / kesirli / dizge / sayisal dizge / B+1 -> bad_quote (<blok>.slippageBps); A = B ve A = 1 gecer', (name, fixture, opts) => {
+            const B = fixture.data.quote.slippageBps
+            for (const bad of [undefined, 0, -1, 1.5, 'x', B + 1, ...STRING_INTS(B)]) {
+                const data = mutated((d) => {
+                    if (bad === undefined) delete d[name].slippageBps
+                    else d[name].slippageBps = bad
+                }, fixture)
+                expect(fieldOf(() => lcxSwapData(data, opts)), String(bad)).toBe(name + '.slippageBps')
+            }
+            expect(fieldOf(() => lcxSwapData(mutated((d) => (d[name].slippageBps = B), fixture), opts))).toBeNull()
+            expect(fieldOf(() => lcxSwapData(mutated((d) => (d[name].slippageBps = 1), fixture), opts))).toBeNull()
+        })
+
+        it('sinir B dir, kullanicinin bps i degil: stable B 30, kullanici 50, blok 31 reddedilir', () => {
+            const data = mutated((d) => (d.stablecoin.slippageBps = 31), stableQuote)
+            expect(data.quote.slippageBps).toBe(30)
+            expect(fieldOf(() => lcxSwapData(data, USDC_USDT))).toBe('stablecoin.slippageBps')
+        })
+    })
+
+    describe('kural 4: blok.minOut ondalik dize ve >= quote.output.minimumAmount; imzalanan yine minimumAmount', () => {
+        it.each(BLOCKS)('%s: eksik / ondalik degil / bos / negatif -> <blok>.minOut; minimumAmount - 1 -> <blok>.minOut; esit ve +5 gecer ve lcxQuote.minOut minimumAmount kalir', (name, fixture, opts) => {
+            const min = BigInt(fixture.data.quote.output.minimumAmount)
+            for (const bad of [undefined, 'abc', '1.5', '', -5]) {
+                const data = mutated((d) => {
+                    if (bad === undefined) delete d[name].minOut
+                    else d[name].minOut = bad
+                }, fixture)
+                expect(fieldOf(() => lcxSwapData(data, opts)), String(bad)).toBe(name + '.minOut')
+            }
+            expect(fieldOf(() => lcxSwapData(mutated((d) => (d[name].minOut = String(min - 1n)), fixture), opts))).toBe(name + '.minOut')
+            for (const ok of [min, min + 5n]) {
+                const out = lcxSwapData(mutated((d) => (d[name].minOut = String(ok)), fixture), opts)
+                expect(out.lcxQuote.minOut).toBe(min.toString()) // blok daha siki olsa da imzalanan quote un minimumAmount i
+                expect(out.minimumReceived).toBe(formatUnits(min, opts.outDecimals))
+            }
+        })
+    })
+
+    describe('kural 1: quote.slippageBps (build parametresi) HER tur icin tam sayi ve 1 <= B <= kullanicinin bps i', () => {
+        it.each(KIND_ROWS)('%s: kullanici 50 iken 51 / 0 / eksik / sayisal dizge -> bad_quote (slippageBps); B = kullanici gecer (blok gevsek olsa da alan slippageBps)', (kind, fixture, opts, blockName) => {
+            for (const bad of [51, 0, undefined, ...STRING_INTS(50)]) {
+                const data = mutated((d) => {
+                    if (bad === undefined) delete d.quote.slippageBps
+                    else d.quote.slippageBps = bad
+                }, fixture)
+                expect(fieldOf(() => lcxSwapData(data, opts)), `${kind} ${bad}`).toBe('slippageBps')
+            }
+            if (blockName !== null) {
+                // blok kaymasi dusuk olsa da kural 1 quote a bakar ve ONCE kosar
+                const data = mutated((d) => {
+                    d.quote.slippageBps = 51
+                    d[blockName].slippageBps = 10
+                }, fixture)
+                expect(fieldOf(() => lcxSwapData(data, opts))).toBe('slippageBps')
+            }
+            // B = kullanicinin bps i (50) gecer
+            expect(fieldOf(() => lcxSwapData(mutated((d) => (d.quote.slippageBps = 50), fixture), opts))).toBeNull()
+        })
+    })
+
+    describe('kural sirasi ve kaynaklar (5, 6)', () => {
+        it('kural 1 kural 2 den, kural 3 kural 4 ten, kural 4 kural 6 dan ONCE rapor eder', () => {
+            // 1 < 2: quote kaymasi bozuk VE blok yok -> slippageBps
+            expect(fieldOf(() => lcxSwapData(mutated((d) => {
+                d.quote.slippageBps = 0
+                delete d.rwa
+            }, rwaQuote), USDC_TSLA))).toBe('slippageBps')
+            // 3 < 4: blok kaymasi da minOut u da bozuk -> rwa.slippageBps
+            expect(fieldOf(() => lcxSwapData(mutated((d) => {
+                d.rwa.slippageBps = 0
+                d.rwa.minOut = '1'
+            }, rwaQuote), USDC_TSLA))).toBe('rwa.slippageBps')
+            // 4 < 6: blok.minOut < minimumAmount < C1 tabani -> stablecoin.minOut
+            expect(fieldOf(() => lcxSwapData(mutated((d) => {
+                d.quote.output.minimumAmount = '1992335' // C1 tabani (kullanici 50): 1992336
+                d.stablecoin.minOut = '1992334'
+            }, stableQuote), USDC_USDT))).toBe('stablecoin.minOut')
+        })
+
+        it('C1 ust sinir: minOut <= output.amount (esit gecer; +1, iki kati, 10^80 reddedilir -> minOut): her turde', () => {
+            for (const [kind, fixture, opts, blockName] of KIND_ROWS) {
+                const amount = BigInt(fixture.data.quote.output.amount)
+                // blok.minOut da ayni degere cekilir: yalniz ust sinir (kural 6) olculur, kural 4 degil
+                const withMin = (v) => mutated((d) => {
+                    d.quote.output.minimumAmount = String(v)
+                    if (blockName !== null) d[blockName].minOut = String(v)
+                }, fixture)
+                expect(lcxSwapData(withMin(amount), opts).lcxQuote.minOut, kind).toBe(amount.toString())
+                for (const over of [amount + 1n, amount * 2n, 10n ** 80n]) {
+                    expect(fieldOf(() => lcxSwapData(withMin(over), opts)), `${kind} ${over}`).toBe('minOut')
+                }
+            }
+        })
+
+        it('C1 imzalanan degere (quote.minimumAmount) uygulanir: blok.minOut yuksek olsa da gevsek minimumAmount reddedilir', () => {
+            const data = mutated((d) => {
+                d.quote.output.minimumAmount = '1992335' // tabanin (1992336) bir alti
+                d.stablecoin.minOut = '1996340' // blok sikidir, ama imzalanan o degil
+            }, stableQuote)
+            expect(fieldOf(() => lcxSwapData(data, USDC_USDT))).toBe('minOut')
+            const rwa = mutated((d) => {
+                d.quote.output.minimumAmount = '510711' // taban 510712
+                d.rwa.minOut = '510712'
+            }, rwaQuote)
+            expect(fieldOf(() => lcxSwapData(rwa, USDC_TSLA))).toBe('minOut')
+        })
+
+        it('lcxQuote.slippageBps ve minOut HER turde quote un degerleri: blok dusuk kayma / yuksek minOut tasisa da', () => {
+            for (const [, fixture, opts, blockName] of KIND_ROWS) {
+                if (blockName === null) continue
+                const data = mutated((d) => {
+                    d[blockName].slippageBps = 7
+                    d[blockName].minOut = String(BigInt(d.quote.output.minimumAmount) + 3n)
+                }, fixture)
+                const out = lcxSwapData(data, opts)
+                expect(out.lcxQuote.slippageBps).toBe(fixture.data.quote.slippageBps)
+                expect(out.lcxQuote.minOut).toBe(fixture.data.quote.output.minimumAmount)
+                expect(out.minimumReceived).toBe(formatUnits(fixture.data.quote.output.minimumAmount, opts.outDecimals))
+            }
+        })
+    })
+
+    // T10 ile is bolumu (client.test.js "sekil bozuksa yeniden teklif yok"): oturtma dongusu bozuk sekli yok sayar (tek cagri); gevsek
+    // ilk cevabi imzaya hazir hale getirmemek lcxSwapData'nin isidir. Sunucumuz LCX data'sini aynen gecirir: tek koruma bu kural.
+    describe('sekil bozuklugu: dongu atlansa da gevsek ilk cevap kabul edilmez (K3)', () => {
+        const NAME = 'stable-base-u100'
+        const base = settleDoc.cases[NAME]
+        const params = { kind: base.kind, chainId: base.chainId, tokenIn: base.tokenIn, tokenOut: base.tokenOut, amountIn: base.amountIn, slippageBps: base.userBps }
+        const serve = (mutate) =>
+            vi.fn(async (_url, init) => {
+                const sent = JSON.parse(init.body)
+                const d = settleBody('014')
+                mutate(d)
+                return { status: 200, ok: true, json: async () => ({ success: true, kind: sent.kind, data: d }) }
+            })
+        const ROWS = [
+            ['blok kaymasi dize', (d) => (d.stablecoin.slippageBps = '69'), 'stablecoin.slippageBps'],
+            ['blok kaymasi us gosterimli dize', (d) => (d.stablecoin.slippageBps = '6.9e1'), 'stablecoin.slippageBps'],
+            ['blok kaymasi hex dize', (d) => (d.stablecoin.slippageBps = '0x45'), 'stablecoin.slippageBps'],
+            ['quote kaymasi dize', (d) => (d.quote.slippageBps = '100'), 'slippageBps'],
+            ['quote kaymasi bosluklu dize', (d) => (d.quote.slippageBps = ' 100 '), 'slippageBps'],
+        ]
+
+        it.each(ROWS)('%s: fetchLcxQuote TEK cagri yapar, lcxSwapData bad_quote verir', async (_ad, mutate, field) => {
+            _resetLcxCaches()
+            const fetchImpl = serve(mutate)
+            const data = await fetchLcxQuote(params, { fetchImpl })
+            expect(fetchImpl).toHaveBeenCalledTimes(1) // yeniden teklif yok: gevsek ilk cevap tek eldeki
+            expect(fieldOf(() => lcxSwapData(data, settleOpts(NAME)))).toBe(field)
+        })
+
+        it('pozitif kontrol: ayni govde SAYI tipli ise iki cagri [100, 69] ve oturmus 995003685 kabul edilir', async () => {
+            _resetLcxCaches()
+            const sent = []
+            const fetchImpl = vi.fn(async (_url, init) => {
+                const asked = JSON.parse(init.body).slippageBps
+                sent.push(asked)
+                return { status: 200, ok: true, json: async () => ({ success: true, kind: base.kind, data: settleBody(base.tape[String(asked)]) }) }
+            })
+            const data = await fetchLcxQuote(params, { fetchImpl })
+            expect(sent).toEqual([100, 69])
+            const out = lcxSwapData(data, settleOpts(NAME))
+            expect(out.lcxQuote.minOut).toBe('995003685')
+            expect(out.lcxQuote.slippageBps).toBe(69)
+        })
+    })
+
+    describe('routeHops ve usdIn', () => {
+        const hopList = (n) => Array.from({ length: n }, () => ({}))
+
+        it('routeHops = routes[].hops toplami; usdIn = quote.usdValueIn (kayitli: usdc-weth 1, eth-usdc 2, iki rotali 251 = 3, 091 = 2)', () => {
+            expect(lcxSwapData(dataOf(usdcWeth), USDC_WETH).lcxQuote).toMatchObject({ routeHops: 1, usdIn: 2 })
+            expect(lcxSwapData(dataOf(ethUsdc), ETH_USDC).lcxQuote).toMatchObject({ routeHops: 2, usdIn: 1.8059047139620898 })
+            expect(settleBody('251').quote.routes.map((r) => r.hops.length)).toEqual([1, 2])
+            expect(lcxSwapData(settleBody('251'), settleOpts('rwa-slvon-bsc-buy-u50')).lcxQuote.routeHops).toBe(3)
+            expect(lcxSwapData(settleBody('091'), settleOpts('rwa-nvdac-sell-u100-closed')).lcxQuote.routeHops).toBe(2)
+        })
+
+        it('gecersiz routes -> null ve ASLA firlatmaz: yok / null / dizge / bos / hops dizi degil / bos hops / 65 sicrama / 33+32', () => {
+            const cases = [
+                [undefined, null],
+                [null, null],
+                ['x', null],
+                [[], null],
+                [[{ hops: 'x' }], null],
+                [[{}], null],
+                [[null], null],
+                [[{ hops: [] }], null],
+                [[{ hops: hopList(65) }], null],
+                [[{ hops: hopList(33) }, { hops: hopList(32) }], null],
+                [[{ hops: hopList(3) }, { hops: 'x' }], null],
+                [[{ hops: hopList(64) }], 64],
+                [[{ hops: hopList(40) }, { hops: hopList(24) }], 64],
+                [[{ hops: hopList(1) }], 1],
+            ]
+            for (const [routes, want] of cases) {
+                const d = dataOf(ethUsdc)
+                if (routes === undefined) delete d.quote.routes
+                else d.quote.routes = routes
+                expect(lcxSwapData(d, ETH_USDC).lcxQuote.routeHops, JSON.stringify(routes)?.slice(0, 60)).toBe(want)
+            }
+        })
+
+        it('routes tasimayan gercek girdiler (blok olmayan swap govdesi ve altin dosya bicimi) null alir, firlatmaz', () => {
+            const d = dataOf(ethUsdc)
+            delete d.quote.routes
+            delete d.quote.usdValueIn
+            expect(lcxSwapData(d, ETH_USDC).lcxQuote).toMatchObject({ routeHops: null, usdIn: null })
+        })
+
+        it('usdIn: sonlu ve >= 0 degilse null (yok, dize, NaN, Infinity, negatif, null); 0 gecerli', () => {
+            const cases = [
+                [undefined, null],
+                ['2', null],
+                [NaN, null],
+                [Infinity, null],
+                [-0.01, null],
+                [null, null],
+                [0, 0],
+                [250000, 250000],
+            ]
+            for (const [value, want] of cases) {
+                const d = dataOf(ethUsdc)
+                if (value === undefined) delete d.quote.usdValueIn
+                else d.quote.usdValueIn = value
+                expect(lcxSwapData(d, ETH_USDC).lcxQuote.usdIn, String(value)).toBe(want)
+            }
+        })
+
+        it('LCX_ROUTE_HOPS_MAX 64 ve gas.js LCX_GAS_MAX_HOPS ile ESIT (iki ust sinir ayrilmasin)', () => {
+            expect(LCX_ROUTE_HOPS_MAX).toBe(64)
+            expect(LCX_ROUTE_HOPS_MAX).toBe(LCX_GAS_MAX_HOPS)
+        })
+    })
+
+    describe('tolerans satiri: min(kullanicinin yuzdesi, B / 100); yuzde sayi degilse B / 100', () => {
+        it('stable (B 30, kullanici %0,5) -> "0.30%"; kullanici yuzdesi B den dusukse o gorunur', () => {
+            expect(lcxSwapData(dataOf(stableQuote), USDC_USDT).slippageTolerance).toBe('0.30%')
+            expect(lcxSwapData(dataOf(stableQuote), { ...USDC_USDT, slippagePercent: 0.2, slippageBps: 50 }).slippageTolerance).toBe('0.20%')
+            expect(lcxSwapData(dataOf(stableQuote), { ...USDC_USDT, slippagePercent: '0.2', slippageBps: 50 }).slippageTolerance).toBe('0.20%')
+            expect(lcxSwapData(dataOf(stableQuote), { ...USDC_USDT, slippagePercent: 0.3, slippageBps: 30 }).slippageTolerance).toBe('0.30%')
+        })
+
+        it('slippagePercent null / bos dize / sayi degil -> B / 100 (bugunku geri donus)', () => {
+            for (const pct of [null, '', 'abc', undefined, NaN, Infinity]) {
+                expect(lcxSwapData(dataOf(stableQuote), { ...USDC_USDT, slippagePercent: pct }).slippageTolerance, String(pct)).toBe('0.30%')
+            }
+        })
+
+        it('kullanici yuzdesi B den GENISSE (stable B 30): satir B yi gosterir, zorlanan en az ciktidan gevsek tolerans yazilmaz', () => {
+            expect(lcxSwapData(dataOf(stableQuote), { ...USDC_USDT, slippagePercent: 5, slippageBps: 500 }).slippageTolerance).toBe('0.30%')
+        })
+    })
+
+    describe('kayitli oturmus zincirler (anla/probe-b/raw): son govde -> gercek lcxSwapData', () => {
+        // [vaka, son govde dosyasi, B, minOut, amountOut, quoteId, routeHops, usdIn, tolerans, minimumReceived]
+        const FINALS = [
+            ['stable-base-u100', '017', 69, '995003685', '1001916912', 'q_e9e22875789c80eb2b213dea2f6517a0', 1, 1000, '0.69%', '995.003685'],
+            ['stable-eth-u100', '053', 58, '995079128', '1000884257', 'q_ea9cbf01947f006fac0ac44e37421a68', 1, 1000, '0.58%', '995.079128'],
+            ['stable-eur-base-u50', '213', 48, '911687409', '916084616', 'q_78b907cc7c377b2da02cad72126fad49', 1, 1000, '0.48%', '911.687409'],
+            ['rwa-nvdac-buy-u300', '075', 99, '64788731', '65436553', 'q_bd62fb4a351bd3cabf1e92315c12bebc', 1, 100, '0.99%', '0.64788731'],
+            ['rwa-nvdac-buy-u100', '070', 98, '64795274', '65436553', 'q_71b03f9de0c834ffb5b767004addede9', 1, 100, '0.98%', '0.64795274'],
+            ['rwa-slvon-bsc-buy-u50', '254', 43, '2504444246120772043', '2515259863533968106', 'q_2700af33460cfd29582d43ac501c6c69', 3, 100, '0.43%', '2.504444246120772043'],
+            ['rwa-nvdac-sell-u300', '104', 85, '99003009', '99851749', 'q_4384793d6752f6c24397d370a2d28af9', 1, 99.89167950820064, '0.85%', '99.003009'],
+            ['rwa-nvdac-sell-u100-closed', '099', 88, '98973053', '99851749', 'q_15729c28f6f223aeb7a8a74d98c5309b', 1, 99.89167950820064, '0.88%', '98.973053'],
+            ['rwa-himsc-unref-buy-u2000', '115', 200, '629179940', '642020347', 'q_c258d38888d11ad58c80dbc503abce55', 1, 100, '2.00%', '6.2917994'],
+        ]
+
+        it('tablo fiksturun dokuz vakasini kapsar', () => {
+            expect(FINALS.map((row) => row[0]).sort()).toEqual(Object.keys(settleDoc.cases).sort())
+        })
+
+        it.each(FINALS)('%s (govde %s): B %i, minOut %s', (name, file, B, minOut, amountOut, quoteId, hops, usdIn, tolerance, minimumReceived) => {
+            const c = settleDoc.cases[name]
+            const out = lcxSwapData(settleBody(file), settleOpts(name))
+            expect(out.lcxQuote).toMatchObject({
+                kind: c.kind, quoteId, chainId: c.chainId, amountIn: c.amountIn, amountOut, minOut, slippageBps: B, routeHops: hops, usdIn,
+            })
+            expect(out.slippageTolerance).toBe(tolerance)
+            expect(out.minimumReceived).toBe(minimumReceived)
+            // imzalanan en az cikti = quote.output.minimumAmount; kullanicinin kaymasiyla C1 tabanindan gevsek degil
+            expect(out.lcxQuote.minOut).toBe(settleBody(file).quote.output.minimumAmount)
+            const floor = (BigInt(amountOut) * BigInt(10000 - c.userBps)) / 10000n
+            expect(BigInt(minOut)).toBeGreaterThanOrEqual(floor)
+            expect(B).toBeLessThanOrEqual(c.userBps)
+        })
+
+        it('K4: sinir dolmus ama oturmamis (NVDAC satis, kapali pazar, govde 099): quote 88, blok 85 -> 88 / 98973053 KABUL; floorOut un 20212 ham birim altinda', () => {
+            const d = settleBody('099')
+            expect(d.quote.slippageBps).toBe(88)
+            expect(d.rwa.slippageBps).toBe(85)
+            expect(d.rwa.minOut).toBe('99003009')
+            const out = lcxSwapData(d, settleOpts('rwa-nvdac-sell-u100-closed'))
+            expect(out.lcxQuote.slippageBps).toBe(88)
+            expect(out.lcxQuote.minOut).toBe('98973053')
+            expect(out.minimumReceived).toBe('98.973053')
+            // LCX in floorOut kurali uygulanmadi (K14, T20 yok): kayit olarak sabit
+            expect(BigInt(d.rwa.floorOut) - BigInt(out.lcxQuote.minOut)).toBe(20212n)
+        })
+
+        it('ILK (gevsek) govde 014 tek basina lcxSwapData tan gecer ({ B 100, minOut 991897742 }): oturtma dongusu fetchLcxQuote ta, burada degil', () => {
+            const d = settleBody('014')
+            expect(d.stablecoin.slippageBps).toBe(69)
+            expect(d.stablecoin.minOut).toBe('995003685')
+            const out = lcxSwapData(d, settleOpts('stable-base-u100'))
+            expect(out.lcxQuote).toMatchObject({ slippageBps: 100, minOut: '991897742' })
+        })
+
+        it('referanssiz HIMSC: sunucu 200 yollar, 200 doner; kullanici 2000: B 200 <= 2000 gecer, tolerans "2.00%"', () => {
+            const out = lcxSwapData(settleBody('115'), settleOpts('rwa-himsc-unref-buy-u2000'))
+            expect(out.lcxQuote.slippageBps).toBe(200)
+            expect(out.slippageTolerance).toBe('2.00%')
+        })
     })
 })

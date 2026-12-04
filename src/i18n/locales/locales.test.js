@@ -512,6 +512,19 @@ describe('bilinen DINAMIK $t anahtarlari (degisken/template-literal ile cozulur,
             en: 'Read and accept the notice first.',
             tr: 'Önce uyarıyı okuyup onaylayın.',
         },
+        // LCX ekibi yaniti (L4, L6b): LCX_ERROR_CODES sirasiyla uc ret metni (spec 4.6.3).
+        OFF_REFERENCE: {
+            en: 'This stock is trading well below its reference price right now, so the trade was stopped.',
+            tr: 'Bu hisse şu an referans fiyatının belirgin şekilde altında işlem görüyor, bu yüzden işlem durduruldu.',
+        },
+        PRICING_UNRELIABLE: {
+            en: 'The price of this stock cannot be trusted right now. Try again in a few minutes.',
+            tr: 'Bu hissenin fiyatına şu an güvenilemiyor. Birkaç dakika sonra tekrar deneyin.',
+        },
+        PREPARE_REFUSED: {
+            en: 'The trade could not be prepared. Nothing was sent. Try again or change the amount.',
+            tr: 'İşlem hazırlanamadı. Hiçbir şey gönderilmedi. Tekrar deneyin ya da tutarı değiştirin.',
+        },
     }
 
     it('LCX hata metinleri ve stockTrade.liquidityMax en / tr birebir; LCX_ERROR_CODES ile ayni kume', () => {
@@ -1365,8 +1378,8 @@ describe('hisse ekrani i18n tohumu', () => {
             expect(flat.get('stockIssuer.robinhood')).toBe('Robinhood')
             expect(flat.get('stockIssuer.st0x')).toBe('st0x') // kucuk harfli yazim marka adinin parcasi
         }
-        expect(enFlat.get('stockIssuer.sub.lcx')).toBe('Tokenized stock via LCX')
-        expect(trFlat.get('stockIssuer.sub.lcx')).toBe('LCX üzerinden tokenize hisse')
+        expect(enFlat.get('stockIssuer.sub.lcx')).toBe('Tokenized stock via LCX Liberty DEX')
+        expect(trFlat.get('stockIssuer.sub.lcx')).toBe('LCX Liberty DEX üzerinden tokenize hisse')
     })
 
     // Bolum 2 (Gorev 11): detay ekrani ve "Fark ne?" penceresi LCX metinleri (en / tr birebir; 12 dil: stockLcxDetail12.test.js).
@@ -1630,8 +1643,8 @@ describe('home.totalBalance (kaymak D10)', () => {
     })
 })
 
-// LCX ortaklik satiri (Gorev L1): Takas ekraninda teklifi LCX yurutuyorsa "Powered by LCX DEX". en / tr brief metni; diger 10 dil
-// makine cevirisi (sahip gozden gecirecek): dolu, marka "LCX DEX" aynen yazili, Ingilizce metinden farkli.
+// LCX ortaklik satiri (Gorev L1, urun adi T18): Takas ekraninda teklifi LCX yurutuyorsa "Powered by LCX Liberty DEX". en / tr brief metni; diger 10 dil
+// makine cevirisi (sahip gozden gecirecek): dolu, urun adi "LCX Liberty DEX" aynen yazili (bosluk ve buyuk/kucuk harf dahil), Ingilizce metinden farkli.
 describe('swap.poweredByLcx (Gorev L1)', () => {
     const DILLER = ['en', 'tr', 'de', 'es', 'fr', 'id', 'ja', 'ko', 'pt-BR', 'ru', 'vi', 'zh-CN']
     const metinOf = (kod) => JSON.parse(readFileSync(join(here, `${kod}.json`), 'utf8')).swap?.poweredByLcx
@@ -1641,13 +1654,27 @@ describe('swap.poweredByLcx (Gorev L1)', () => {
         for (const kod of DILLER) expect(typeof metinOf(kod), kod).toBe('string')
     })
     it('en ve tr birebir', () => {
-        expect(metinOf('en')).toBe('Powered by LCX DEX')
-        expect(metinOf('tr')).toBe('LCX DEX ile')
+        expect(metinOf('en')).toBe('Powered by LCX Liberty DEX')
+        expect(metinOf('tr')).toBe('LCX Liberty DEX ile')
     })
-    it.each(DILLER.filter((kod) => kod !== 'en' && kod !== 'tr'))('%s: dolu, "LCX DEX" aynen, Ingilizceden farkli', (kod) => {
+    it.each(DILLER.filter((kod) => kod !== 'en' && kod !== 'tr'))('%s: dolu, "LCX Liberty DEX" aynen, Ingilizceden farkli', (kod) => {
         const metin = metinOf(kod)
         expect(metin.trim()).not.toBe('')
-        expect(metin).toContain('LCX DEX')
-        expect(metin).not.toBe('Powered by LCX DEX')
+        expect(metin).toContain('LCX Liberty DEX')
+        expect(metin).not.toBe('Powered by LCX Liberty DEX')
+    })
+    // T18 marka kilidi: eski ad "LCX DEX" hicbir dilde kalmaz (yeni ad "LCX Liberty DEX" bu alt dizgeyi icermez, kilit bos gecmez).
+    it.each(DILLER)('%s: poweredByLcx eski adi "LCX DEX" tasimaz', (kod) => {
+        expect(metinOf(kod)).not.toMatch(/LCX DEX/)
+    })
+    it('12 dil dosyasinin HICBIR degerinde "LCX DEX" alt dizgesi yok (urun adi LCX Liberty DEX)', () => {
+        const degerler = (x) => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.values(x).flatMap(degerler) : [])
+        for (const kod of DILLER) {
+            const tum = degerler(JSON.parse(readFileSync(join(here, `${kod}.json`), 'utf8')))
+            // Emniyet kemeri: gezinti bozulup bos kalsa bile kilit bos gecmesin; yeni ad en az bir degerde bulunmali.
+            expect(tum.length, kod).toBeGreaterThan(1000)
+            expect(tum.some((v) => v.includes('LCX Liberty DEX')), kod).toBe(true)
+            expect(tum.filter((v) => v.includes('LCX DEX')), kod).toEqual([])
+        }
     })
 })

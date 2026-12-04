@@ -10,7 +10,9 @@
 // Buradaki senaryolarin cogu status.delegated=true ile calisir; atsPaymaster.js'e ozgu olan
 // tek sey ONA gore op sayisi/allowlist/retry kurmasidir (txCount 'pending' cagrisi haric —
 // bkz. asagidaki minor regresyon testi).
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { LCX_GAS_STANDIN_MAX, lcxGasCap, lcxMaxTotalGas, lcxSendFallback } from './lcx/gas.js'
+import { KAPI_SONUCU } from '../test-utils/kapiSonucu.js'
 
 const ADDR = '0x' + '1'.repeat(40)
 const PK = '0x' + '1'.repeat(64)
@@ -154,6 +156,7 @@ vi.mock('./sdk/gasless', async (importOriginal) => {
         if (H.state.sponsorErrors && H.state.sponsorErrors.length) {
           const err = new Error('sponsor reddetti')
           err.code = H.state.sponsorErrors.shift()
+          Object.assign(err, H.state.sponsorErrorExtra || {}) // T7: hata onceden callGasLimit tasiyabilir (tagCeiling ezmez)
           return Promise.reject(err)
         }
         // Yanit TASIMADA kayboldu: sunucu tahsilati yapmis olabilir ama onSponsored hic
@@ -226,6 +229,8 @@ vi.mock('ethers', async (importOriginal) => {
       JsonRpcProvider: class {
         estimateGas(tx) {
           H.state.estimateArgs.push(tx)
+          // T7: olculen tum-batch figuru senaryosu (H.state beforeEach'te yeniden kuruldugundan sizmaz).
+          if (H.state.estimateOf) { const v = H.state.estimateOf(tx); if (v !== undefined) return Promise.resolve(v) }
           if (H.state.failTo && String(tx.to).toLowerCase() === H.state.failTo) return Promise.reject(new Error('execution reverted'))
           return Promise.resolve(40000n)
         }
@@ -268,7 +273,7 @@ vi.mock('ethers', async (importOriginal) => {
 
 const {
   executeAtsTransfer, _resetAtsStatusCache, _resetPaymasterAllowlist, _setAtsSettlementStore,
-  _setXcRateLimitWait,
+  _setXcRateLimitWait, ATS_PREVIEW_ON_SEND, ATS_OP_ABOVE_TX_CAP, MIN_BOOTSTRAP_CALL_GAS, atsFeeCeilingOf,
 } = await import('./atsPaymaster')
 
 // chrome.storage node ortaminda YOK; makbuz deposunu testlerde enjekte ediyoruz.
@@ -1604,5 +1609,418 @@ describe('executeAtsTransfer — odeme devri (ayni nonce, farkli islem)', () => 
     expect(H.state.quoteCount).toBe(0)                                        // taze teklif YOK
     expect(H.state.sponsorReqs.every((r) => !r.feeAuthSignature)).toBe(true) // yalniz makbuz sorgusu
     expect(H.state.xc.paid.size).toBe(0)
+  })
+})
+
+// ============================================================================================================
+// T7 -- ucret tavani isareti atsFeeCeiling (K22, K34.1: code YOK), swap cagrisindaki lcxGas tanimlayicisinin gaz kurulumuna ulasmasi ve K25 islem
+// siniri kapisi. Asagidaki ucu YEREL describe'larin (cok cagrili op gazi, K12) kopyalari DEGIL, modul duzeyinde ortaktir; yerel
+// kopyalari golgeler ve onlara dokunulmaz.
+// ============================================================================================================
+const EP = '0x4337084d9e255ff0702461cf8895ce9e3b5ff108'
+const APPROVE = { to: '0x' + '5'.repeat(40), value: 0n, data: '0x095ea7b3' + '00'.repeat(64) }
+const xc = (over = {}) => ({
+  required: true, atsAmount: '10', maxCostCap: '1000', paid: new Set(),
+  unreachable: 0, loseResponse: 0, drainedAfterCollect: false, ...over,
+})
+const toplamGaz = (g) => g.callGasLimit + g.verificationGasLimit + g.preVerificationGas
+  + g.paymasterVerificationGasLimit + g.paymasterPostOpGasLimit
+const marjli = (v) => (v * 125n + 99n) / 100n // buildGasParams: %25 yukari yuvarlanir
+
+describe('executeAtsTransfer -- ucret tavani isareti (atsFeeCeiling) ve callGasLimit (spec 4.3.6)', () => {
+  const KEY = 'ats_pending_settlements'
+
+  it('dis API: ATS_OP_ABOVE_TX_CAP ve ATS_PREVIEW_ON_SEND sabitleri, atsFeeCeilingOf bir fonksiyon, ATS_FEE_ABOVE_APPROVAL ARTIK dis API degil', async () => {
+    expect(ATS_OP_ABOVE_TX_CAP).toBe('ATS_OP_ABOVE_TX_CAP')
+    expect(ATS_PREVIEW_ON_SEND).toBe('ATS_PREVIEW_ON_SEND')
+    expect(typeof atsFeeCeilingOf).toBe('function')
+    const tum = await import('./atsPaymaster')
+    expect('ATS_FEE_ABOVE_APPROVAL' in tum).toBe(false)
+  })
+
+  // /quote asamasi (onQuoted): imzadan ve /sponsor'dan ONCE; hicbir sey imzalanmadi, tahsil edilmedi.
+  it('onQuoted tavan asimi: atsFeeCeiling isareti + callGasLimit + permanent (kodsuz), sponsor hic cagrilmadi', async () => {
+    H.state.quote = { atsFee: '3000000000000000000', atsFeeCrosschain: '3000000000000000000', quoteId: 'Q1' }
+    const e = await executeAtsTransfer(args({ quoted: { transferFee: 1 } })).catch((x) => x)
+    expect(e).toMatchObject({ atsFeeCeiling: { callGasLimit: '42500' }, permanent: true })
+    expect(e.code).toBeUndefined()
+    expect(atsFeeCeilingOf(e).callGasLimit).toMatch(/^[0-9]+$/) // ondalik dize: lcxLearnedTotal kabul eder
+    expect(H.state.sponsorReqs).toHaveLength(0)
+    expect(H.state.relayCount).toBe(0)
+  })
+
+  // onFeeAuth: imzalanacak tutar onaylananin ustunde; imza atilmaz, /sponsor'a gidilmez.
+  it('onFeeAuth (K12 ucret yetkisi tavani) tavan asimi: ayni atsFeeCeiling isareti ve callGasLimit', async () => {
+    H.state.xc = xc({ atsAmount: '9000000000000000000' })
+    const e = await executeAtsTransfer(args({ quoted: { transferFee: 5 } })).catch((x) => x)
+    expect(e).toMatchObject({ atsFeeCeiling: { callGasLimit: '42500' }, permanent: true })
+    expect(e.code).toBeUndefined()
+    expect(atsFeeCeilingOf(e).callGasLimit).toMatch(/^[0-9]+$/)
+    expect(H.state.sponsorReqs).toHaveLength(0)
+  })
+
+  it('callGasLimit gaz kurulumunun callGasLimit i (kapi sonrasi `gas`): cok cagrili op icin de ayni dize', async () => {
+    H.state.quote = { atsFee: '3000000000000000000', atsFeeCrosschain: '3000000000000000000', quoteId: 'Q1' }
+    H.state.code = '0x'
+    H.state.status = { ...H.state.status, delegated: false }
+    H.state.failTo = CALL.to.toLowerCase()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(executeAtsTransfer(args({ call: undefined, calls: [APPROVE, CALL], opKind: 'swap', quoted: { transferFee: 1 } })))
+        .rejects.toMatchObject({ atsFeeCeiling: { callGasLimit: String(marjli(34_000n + 1_000_000n)) } })
+    } finally {
+      console.warn.mockRestore()
+    }
+  })
+
+  // Bootstrap'te op1 de AYNI tavana bakar (approvedFee = transfer ucreti): op1'in onQuoted'i asarsa hata yine callGasLimit tasir
+  // (iki sendOneOp cagrisi da tagCeiling ile sarilidir). Sunucunun bootstrap tabani (MIN_BOOTSTRAP_CALL_GAS) gaz nesnesine
+  // uygulandigindan callGasLimit o tabandir.
+  it('bootstrap op1 tavan asimi da atsFeeCeiling isaretini ve callGasLimit i tasir (iki sendOneOp de sarili)', async () => {
+    H.state.status.mode = 'bootstrap'
+    H.state.quote = { atsFee: '3000000000000000000', atsFeeCrosschain: '3000000000000000000', quoteId: 'Q1' }
+    await expect(executeAtsTransfer(args({ quoted: { transferFee: 1 } })))
+      .rejects.toMatchObject({ atsFeeCeiling: { callGasLimit: String(MIN_BOOTSTRAP_CALL_GAS) }, permanent: true })
+    expect(H.state.sponsorReqs).toHaveLength(0)
+    expect(H.state.quoteCount).toBe(1) // yalniz op1'in teklifi: transfer op'una hic gecilmedi
+    expect(H.state.relayCount).toBe(0)
+  })
+
+  // tagCeiling YALNIZ henuz callGasLimit tasimayan hataya yazar: onceden etiketlenmis hata (baska bir katmanin degeri) ezilmez.
+  it('onceden etiketli atsFeeCeiling (callGasLimit dolu) ezilmez; eski code bicimi isaret sayilmaz', async () => {
+    H.state.sponsorErrors = ['tavan-onceden-etiketli']
+    H.state.sponsorErrorExtra = { atsFeeCeiling: { callGasLimit: '777' }, permanent: true } // permanent: yeniden deneme dongusu hatayi aynen atar
+    await expect(executeAtsTransfer(args())).rejects.toMatchObject({ atsFeeCeiling: { callGasLimit: '777' } })
+    H.state.sponsorErrors = ['tavan-onceden-etiketli'] // sahte /sponsor diziyi shift() ile tuketir: her basistan once yeniden doldurulur, yoksa basis BASARIYLA gider
+    H.state.sponsorErrorExtra = { atsFeeCeiling: {}, permanent: true }
+    await expect(executeAtsTransfer(args())).rejects.toMatchObject({ atsFeeCeiling: { callGasLimit: '42500' } })
+    // T7'nin eski bicimi: kod isaret sayilmaz; hata sunucu kodu gibi AYNEN gecer ve ona alan yazilmaz
+    H.state.sponsorErrors = ['ATS_FEE_ABOVE_APPROVAL']
+    H.state.sponsorErrorExtra = { permanent: true }
+    const e = await executeAtsTransfer(args()).catch((x) => x)
+    expect(e.code).toBe('ATS_FEE_ABOVE_APPROVAL')
+    expect(atsFeeCeilingOf(e)).toBeNull()
+    expect(e.callGasLimit).toBeUndefined()
+  })
+
+  it('tagCeiling gercek hatanin yerini ALMAZ: isaret okunamaz ya da yazilamazsa (donmus isaret, firlatan callGasLimit erisimcisi, yazma tuzakli Proxy, firlatan atsFeeCeiling erisimcisi) AYNI hata doner (K38.4, K35.11b)', async () => {
+    const hatalar = [
+      Object.assign(new Error('donmus'), { permanent: true, atsFeeCeiling: Object.freeze({}) }),
+      Object.assign(new Error('okuma'), { permanent: true, atsFeeCeiling: { get callGasLimit() { throw new Error('erisimci') } } }),
+      Object.assign(new Error('proxy'), { permanent: true, atsFeeCeiling: new Proxy({}, { set() { throw new Error('yazma') } }) }),
+      Object.defineProperty(Object.assign(new Error('tuzakli'), { permanent: true }), 'atsFeeCeiling', { get() { throw new Error('erisimci') }, enumerable: true }),
+    ]
+    for (const hata of hatalar) {
+      H.state.onSponsorCall = () => { throw hata } // sahte /sponsor bu hatayla reddeder; permanent: yeniden deneme yok
+      expect(await executeAtsTransfer(args()).catch((x) => x), hata.message).toBe(hata)
+    }
+  })
+
+  it('tavan disi hatalar (mod uyusmazligi) atsFeeCeiling isaretini ve callGasLimit i TASIMAZ', async () => {
+    H.state.sponsorModeOverride = 'bootstrap'
+    const e = await executeAtsTransfer(args()).catch((x) => x)
+    // Eslesmeyen hata tagCeiling'den DEGISMEDEN gecer (undefined donmez, baska hataya donusmez): gercek bir Error ve mod mesaji.
+    expect(e).toBeInstanceOf(Error)
+    expect(e.message).toMatch(/bootstrap/i)
+    expect(e.code).toBeUndefined()
+    expect(atsFeeCeilingOf(e)).toBeNull()
+  })
+
+  // K22: ucret tavani kontrolu `onSponsored` icinde de kosar ve /sponsor cevabindan SONRA: capraz-zincirde ucret o noktada ZATEN
+  // tahsil edilmistir. Kapsayan duzenek MAKBUZ VE DEVIRDIR: makbuz kontrolden ONCE yazilir, sonraki basis makbuzla gider ve
+  // ikinci tahsilat baslatmaz. Hata yine `callGasLimit` tasir (arka plan ogrenen tabani buradan besler).
+  it('onSponsored icinde tavan asimi ikinci tahsilat baslatmaz', async () => {
+    const store = fakeStore()
+    _setAtsSettlementStore(store)
+    H.state.xc = xc({ atsAmount: '1000000000000000000' }) // 1 ATS: quote ve ucret yetkisi tavanin icinde
+    // Sunucu /sponsor'da onaylanandan FAZLA tahsil eder (2 ATS > 1 x 1,25): kontrol ancak /sponsor cevabindan sonra yakalar.
+    H.state.onSponsorCall = () => { H.state.xc.atsAmount = '2000000000000000000' }
+    const e = await executeAtsTransfer(args({ quoted: { transferFee: 1 } })).catch((x) => x)
+    expect(e).toMatchObject({ atsFeeCeiling: { callGasLimit: '42500' }, permanent: true })
+    expect(e.code).toBeUndefined()
+    expect(atsFeeCeilingOf(e).callGasLimit).toMatch(/^[0-9]+$/)
+    expect(H.state.sponsorReqs).toHaveLength(1)
+    expect(H.state.xc.paid.size).toBe(1) // tahsil EDILDI
+    expect(H.state.relayCount).toBe(0)
+    // Makbuz yazimi atesle-unut (onSponsored senkron): depoya inmesi icin bir tur beklenir.
+    await new Promise((r) => setTimeout(r, 0))
+    const kayitli = Object.values(store.data[KEY] || {})[0]
+    expect(kayitli).toBeTruthy()
+    expect(kayitli.settlementId).toMatch(/^0x[0-9a-f]{64}$/)
+    expect(kayitli.atsFee).toBe('2000000000000000000')
+    // Ikinci basis (kullanici tekrar basti, sunucu artik ayni tutari soyluyor): kayitli makbuzla gider, ikinci tahsilat YOK.
+    H.state.onSponsorCall = null
+    const r = await executeAtsTransfer(args({ quoted: { transferFee: 3 } }))
+    expect(r.txHash).toBeTruthy()
+    expect(H.state.sponsorReqs).toHaveLength(2)
+    expect(H.state.sponsorReqs[1].settlement).toBeTruthy()
+    expect(String(H.state.sponsorReqs[1].settlement.id)).toBe(kayitli.settlementId)
+    expect(H.state.relayCount).toBe(1)
+    expect(H.state.xc.paid.size).toBe(1) // ikinci tahsilat YOK
+  })
+
+  // K22, YENI calldata ile basis (olagan LCX durumu): tavan asimindan sonra ekran ana sayfaya doner ve sonraki basisin YENI bir build'i
+  // (farkli calldata, ayni nonce) vardir. Makbuz ayni op'a aittir ve bu basisla eslesmez; tahsil edilen odeme DEVIR listesiyle
+  // (carry) tasinir, ikinci tahsilat baslatilmaz.
+  it('onSponsored icinde tavan asimindan sonra FARKLI cagriyla basis: odeme devir listesiyle tasinir, ikinci tahsilat yok', async () => {
+    const store = fakeStore()
+    _setAtsSettlementStore(store)
+    H.state.xc = xc({ atsAmount: '1000000000000000000', carrySupported: true })
+    H.state.onSponsorCall = () => { H.state.xc.atsAmount = '2000000000000000000' }
+    await expect(executeAtsTransfer(args({ quoted: { transferFee: 1 } })))
+      .rejects.toMatchObject({ atsFeeCeiling: { callGasLimit: '42500' }, permanent: true })
+    expect(H.state.xc.paid.size).toBe(1) // tahsil EDILDI
+    await new Promise((r) => setTimeout(r, 0)) // makbuz yazimi atesle-unut
+    const odenenId = [...H.state.xc.paid][0]
+    expect(Object.values(store.data[KEY] || {})[0].settlementId).toBe(odenenId)
+    // Ikinci basis: FARKLI cagri (yeni calldata), ayni nonce; sunucu artik ayni tutari soyluyor.
+    H.state.onSponsorCall = null
+    const YENI = { to: '0x' + '8'.repeat(40), value: '0', data: '0x' }
+    const r = await executeAtsTransfer(args({ call: YENI, quoted: { transferFee: 3 } }))
+    expect(r.txHash).toBeTruthy()
+    expect(H.state.sponsorReqs).toHaveLength(2)
+    expect(H.state.sponsorReqs[1].settlement).toBeUndefined() // makbuz bu calldata ile eslesmez
+    expect(H.state.sponsorReqs[1].carry[0].id).toBe(odenenId) // odenen kimlik devir listesinin basinda (onayli makbuz, K12 adaylarindan once)
+    expect(H.state.relayCount).toBe(1)
+    expect(H.state.xc.paid.size).toBe(1) // ikinci tahsilat YOK
+  })
+})
+
+describe('executeAtsTransfer -- swap cagrisindaki lcxGas tanimlayicisi gaz kurulumuna ulasir', () => {
+  const MX = lcxMaxTotalGas(42161)
+  const kodsuzHesap = () => {
+    H.state.code = '0x'
+    H.state.status = { ...H.state.status, delegated: false }
+    H.state.failTo = CALL.to.toLowerCase() // router tahmini revert
+  }
+  beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+  afterEach(() => { console.warn.mockRestore() })
+  const swap = (lcxGas) => ({ ...CALL, lcxGas })
+
+  it('swapSplit gonderim tanimlayicisi: yedek 2_000_000n -> callGasLimit 2_542_500n', async () => {
+    kodsuzHesap()
+    await executeAtsTransfer(args({ call: undefined, calls: [APPROVE, swap({ fallback: 2_000_000n, maxTotal: MX })], opKind: 'swap' }))
+    expect(H.state.sponsorReqs[0].gas.callGasLimit).toBe(2_542_500n) // (34_000n + 2_000_000n) x 125 / 100
+  })
+
+  it('tanimlayicisiz ayni op bugunku 1.000.000 yedegiyle gider (LCX disi cagri: bagimli yedek)', async () => {
+    kodsuzHesap()
+    await executeAtsTransfer(args({ call: undefined, calls: [APPROVE, CALL], opKind: 'swap' }))
+    expect(H.state.sponsorReqs[0].gas.callGasLimit).toBe(marjli(34_000n + 1_000_000n))
+  })
+
+  it('makerSwap tanimlayicisi (ERC-20 girdi): router tahmini revert -> yedek ikiye katlanmaz', async () => {
+    kodsuzHesap()
+    const yedek = lcxSendFallback('makerSwap', 27, 27)
+    await executeAtsTransfer(args({ call: undefined, calls: [APPROVE, swap({ fallback: yedek, maxTotal: MX, maker: true })], opKind: 'swap' }))
+    expect(H.state.sponsorReqs[0].gas.callGasLimit).toBe(marjli(34_000n + yedek))
+  })
+
+  it('bootstrap (iki op): iki sponsor istegi AYNI callGasLimit ve gaz op1 oncesi TEK kez kurulur', async () => {
+    kodsuzHesap()
+    H.state.status.mode = 'bootstrap'
+    await executeAtsTransfer(args({ call: undefined, calls: [APPROVE, swap({ fallback: 2_000_000n, maxTotal: MX })], opKind: 'swap' }))
+    expect(H.state.sponsorReqs).toHaveLength(2)
+    expect(H.state.sponsorReqs[0].gas.callGasLimit).toBe(2_542_500n)
+    expect(H.state.sponsorReqs[1].gas.callGasLimit).toBe(2_542_500n)
+    // approve 1 tahmin; router 2 deneme (from ile, from siz): hepsi op1'den ONCE, iki op arasinda yeniden tahmin yok.
+    expect(H.state.estimateArgs.filter((tx) => String(tx.to).toLowerCase() === APPROVE.to)).toHaveLength(1)
+    expect(H.state.estimateArgs.filter((tx) => String(tx.to).toLowerCase() === CALL.to.toLowerCase())).toHaveLength(2)
+  })
+
+  it('bootstrap + maker tanimlayicisi: iki op ayni callGasLimit', async () => {
+    kodsuzHesap()
+    H.state.status.mode = 'bootstrap'
+    const yedek = lcxSendFallback('makerSwap', 27, 27)
+    await executeAtsTransfer(args({ call: undefined, calls: [APPROVE, swap({ fallback: yedek, maxTotal: MX, maker: true })], opKind: 'swap' }))
+    expect(H.state.sponsorReqs).toHaveLength(2)
+    const beklenen = marjli(34_000n + yedek)
+    expect(H.state.sponsorReqs.map((r) => r.gas.callGasLimit)).toEqual([beklenen, beklenen])
+  })
+})
+
+// ---- K25: islem siniri kapisi (gercek executeAtsTransfer + sahte paymaster istemcisi) ----
+describe('K25 islem siniri kapisi (executeAtsTransfer)', () => {
+  // Zincir 42161 (capraz-zincir): sabit pay SABIT_XC = 750_000n = gas-estimate.ts DEFAULTS x %25 (postOp yok); cap = lcxGasCap(42161).
+  // Ham olculen tum-batch figuru W icin sahte saglayici `W + 21_000n` doner (estimateAsDelegatedAccount `est - 21.000` verir).
+  const SABIT_XC = 750_000n
+  const cap = lcxGasCap(42161)
+  const sigan = ((cap - SABIT_XC) * 100n) / 125n // toplami TAM cap yapan en buyuk olculen figur (24 M sinifinda 18_600_000n)
+  const MX = lcxMaxTotalGas(42161)
+  const bolunme = { ...CALL, lcxGas: { fallback: 2_000_000n, maxTotal: MX } }
+  const maker = { ...CALL, lcxGas: { fallback: lcxSendFallback('makerSwap', 27, 27), maxTotal: MX, maker: true } }
+  const olculen = (W) => { H.state.estimateOf = (tx) => (String(tx.from).toLowerCase() === EP ? W + 21_000n : undefined) }
+  const calistir = (calls, over = {}) => executeAtsTransfer(args({ call: undefined, calls, opKind: 'swap', ...over }))
+  const sifirIstek = () => {
+    expect(H.state.sponsorReqs).toHaveLength(0)
+    expect(H.state.quoteCount).toBe(0)
+    expect(H.state.relayCount).toBe(0)
+    expect(H.state.nonceReads).toBe(0) // sendOneOp'a HIC girilmedi
+  }
+
+  it('sinir sayilari: sigan 18_600_000n (24 M sinifi), sabit pay 750_000n', () => {
+    expect(sigan).toBe(18_600_000n)
+    expect(SABIT_XC).toBe(750_000n)
+    expect(cap).toBe(KAPI_SONUCU.cap24m)
+  })
+
+  it('olculen tum-batch figuru tavani asarsa kodla reddedilir, hicbir paymaster istegi gitmez', async () => {
+    const store = fakeStore()
+    _setAtsSettlementStore(store)
+    const onProgress = vi.fn()
+    olculen(sigan + 1n)
+    await expect(calistir([APPROVE, bolunme], { onProgress })).rejects.toMatchObject({ code: ATS_OP_ABOVE_TX_CAP, permanent: true })
+    sifirIstek()
+    expect(onProgress).not.toHaveBeenCalled()
+    expect(store.data).toEqual({}) // makbuz yazilmadi
+  })
+
+  it('olculen tum-batch figuru tavani asarsa kodla reddedilir (makerSwap tanimlayicisi: olculen figur sikistirilmaz, kapi durdurur)', async () => {
+    const store = fakeStore()
+    _setAtsSettlementStore(store)
+    const onProgress = vi.fn()
+    olculen(sigan + 1n) // > maxTotal: lcxMakerBudget olculeni oldugu gibi birakir
+    await expect(calistir([APPROVE, maker], { onProgress })).rejects.toMatchObject({ code: ATS_OP_ABOVE_TX_CAP, permanent: true })
+    sifirIstek()
+    expect(onProgress).not.toHaveBeenCalled()
+    expect(store.data).toEqual({})
+  })
+
+  // CAGRI CAGRI yol (hesap bagli degil: tum-batch tahmini yok): router'in OLCULEN figuru maxTotal'in (MX) USTUNDE ve toplam cap'i
+  // asiyorsa yine kodla reddedilir. Olculeni maxTotal'a kirpan bir uygulama toplami cap'in altina indirirdi (yaklasik 23,8 M < 24 M):
+  // ucret tahsil edilir, takas olculen ihtiyacin altinda butcelenmis halde gazsiz kalirdi (K25: olculen figur sikistirilmaz).
+  it('olculen router figuru maxTotal ustunde (bagli degil, cagri cagri) tavani asarsa kodla reddedilir, hicbir paymaster istegi gitmez', async () => {
+    const HAM = 20_000_000n // yerel figur 19_994_000n > MX 18_400_000n; toplam ~25,8 M > cap 24 M
+    expect(HAM - 21_000n + 15_000n > MX).toBe(true)
+    for (const [ad, desc] of [['swapSplit', bolunme], ['maker', maker]]) {
+      const store = fakeStore()
+      _setAtsSettlementStore(store)
+      const onProgress = vi.fn()
+      H.state.code = '0x'
+      H.state.status = { ...H.state.status, delegated: false }
+      H.state.estimateOf = (tx) => (String(tx.to).toLowerCase() === CALL.to ? HAM : undefined)
+      await expect(calistir([APPROVE, desc], { onProgress }), ad).rejects.toMatchObject({ code: ATS_OP_ABOVE_TX_CAP, permanent: true })
+      sifirIstek()
+      expect(onProgress, ad).not.toHaveBeenCalled()
+      expect(store.data, ad).toEqual({})
+      expect(H.state.estimateArgs.some((tx) => String(tx.from).toLowerCase() === EP), ad).toBe(false) // tum-batch tahmini HIC istenmedi
+    }
+  })
+
+  // TAM cap + 1 bu zincirde ULASILAMAZ (gercek kosuyla dogrulandi): ceil(1,25 x W) ardisik W'lerde 1 ya da 2 sicrar ve
+  // cap - 750.000 5'in katidir. W = sigan toplami TAM cap, sigan + 1n cap + 2, sigan - 1n cap - 1 verir; TAM cap + 1 saf
+  // kapi testindedir (atsPaymaster.batchGas.test.js, BSC'de gercek buildAtsGasParams ile ulasilir).
+  it('tam tavan gecer ve olculen figur sikistirilmaz (swapSplit ve maker)', async () => {
+    for (const [ad, desc] of [['swapSplit', bolunme], ['maker', maker]]) {
+      H.state.sponsorReqs.length = 0
+      H.state.relayCount = 0
+      olculen(sigan) // maker icin sigan > maxTotal: lcxMakerBudget olculeni oldugu gibi doner
+      await calistir([APPROVE, desc])
+      expect(H.state.sponsorReqs, ad).toHaveLength(1)
+      expect(H.state.relayCount, ad).toBe(1)
+      const gas = H.state.sponsorReqs[0].gas
+      expect(gas.callGasLimit, ad).toBe(marjli(sigan)) // olculen figur sikistirilmadi
+      expect(toplamGaz(gas) - gas.callGasLimit, ad).toBe(SABIT_XC)
+      expect(toplamGaz(gas), ad).toBe(cap)
+    }
+  })
+
+  it('tavanin bir altindaki olculen figur de gecer (toplam cap - 1)', async () => {
+    olculen(sigan - 1n)
+    await calistir([APPROVE, bolunme])
+    expect(H.state.sponsorReqs).toHaveLength(1)
+    expect(toplamGaz(H.state.sponsorReqs[0].gas)).toBe(cap - 1n)
+  })
+
+  it('ayni dev figur tanimlayicisiz ya da yalniz { hint } ile bugunku gibi gider', async () => {
+    for (const calls of [[APPROVE, CALL], [APPROVE, { ...CALL, lcxGas: { hint: 1n } }]]) {
+      H.state.sponsorReqs.length = 0
+      H.state.relayCount = 0
+      olculen(sigan + 1n)
+      await calistir(calls)
+      expect(H.state.sponsorReqs).toHaveLength(1) // kapi LCX kapsaminda: yeni hata yok
+      expect(toplamGaz(H.state.sponsorReqs[0].gas)).toBe(cap + 2n)
+      expect(H.state.relayCount).toBe(1)
+    }
+  })
+
+  // K34.2: onizleme tanimlayicisi ({ standIn }) gonderim yoluna GIREMEZ. Eskiden tum-batch ve router tahminini atlatir, K25 kapisi da
+  // (yalniz fallback anahtarina baktigindan) op'u durdurmazdi; artik executeAtsTransfer ILK ifadesinde ATS_PREVIEW_ON_SEND ile reddeder.
+  it('onizleme tanimlayicisi ({ standIn }) gonderim yoluna GIREMEZ: kodla reddedilir, hicbir sey istenmez ve imzalanmaz (K34.2)', async () => {
+    const store = fakeStore()
+    _setAtsSettlementStore(store)
+    const onProgress = vi.fn()
+    for (const lcxGas of [{ standIn: LCX_GAS_STANDIN_MAX }, { standIn: 1_000_000n }, { standIn: 1_000_000n, fallback: 2_000_000n, maxTotal: MX }, { standIn: undefined }]) {
+      await expect(calistir([APPROVE, { ...CALL, lcxGas }], { onProgress })).rejects.toMatchObject({ code: ATS_PREVIEW_ON_SEND, permanent: true })
+      sifirIstek()
+      expect(H.state.estimateArgs).toHaveLength(0) // ne tum-batch ne router tahmini
+      expect(onProgress).not.toHaveBeenCalled()
+      expect(store.data).toEqual({})
+    }
+    // tekil call yolu da ayni ilk ifadeden gecer
+    await expect(executeAtsTransfer(args({ call: { ...CALL, lcxGas: { standIn: 1_000_000n } } }))).rejects.toMatchObject({ code: ATS_PREVIEW_ON_SEND, permanent: true })
+    sifirIstek()
+    // ARKADA falsy girdi (K43): ilk ifade de opCalls gibi suzer; suzmeseydi son girdi null olur ve onizleme op'u gonderime giderdi
+    for (const arka of [[null], [undefined, 0, '']]) {
+      await expect(calistir([APPROVE, { ...CALL, lcxGas: { standIn: 1_000_000n } }, ...arka])).rejects.toMatchObject({ code: ATS_PREVIEW_ON_SEND, permanent: true })
+      sifirIstek()
+    }
+    // `calls: []` ile gelen onizleme `call`i: opCalls bos listede `call`a duser, ilk ifade de AYNI liste kuralini kullanmali
+    await expect(executeAtsTransfer(args({ calls: [], call: { ...CALL, lcxGas: { standIn: 1_000_000n } } }))).rejects.toMatchObject({ code: ATS_PREVIEW_ON_SEND, permanent: true })
+    sifirIstek()
+    // karsit kontrol: MIRAS standIn tanimlayici degildir, reddedilmez
+    await calistir([APPROVE, { ...CALL, lcxGas: Object.create({ standIn: 1_000_000n }) }])
+    expect(H.state.sponsorReqs).toHaveLength(1)
+    // HATA ONCELIGI: ret getAtsConfig'ten ve /status'tan ONCE gelir (sayaclar bunu goremez: harness /status okumasini saymaz, sonucu onbellege alir)
+    await expect(calistir([APPROVE, { ...CALL, lcxGas: { standIn: 1_000_000n } }], { chainId: 999 })).rejects.toMatchObject({ code: ATS_PREVIEW_ON_SEND }) // ATS'siz ag: ret sonra olsaydi 'ATS not enabled for chain' gelirdi
+    _resetAtsStatusCache()
+    H.state.status = { ...H.state.status, ready: false, blocker: 'paymaster-paused' }
+    await expect(calistir([APPROVE, { ...CALL, lcxGas: { standIn: 1_000_000n } }])).rejects.toMatchObject({ code: ATS_PREVIEW_ON_SEND }) // ret /status sonucundan once; sonra olsaydi kod 'paymaster-paused' olurdu
+  })
+
+  it('K34.5: odenmis makbuz var, taze figur cap ustunde: ret kapi koduyla, makbuz kaydi depoda DURUR, figur donunce ayni makbuzla gider', async () => {
+    const KAYIT = 'ats_pending_settlements'
+    const store = fakeStore()
+    _setAtsSettlementStore(store)
+    H.state.xc = xc({ atsAmount: '1000000000000000000' })
+    H.state.onSponsorCall = () => { H.state.xc.atsAmount = '2000000000000000000' } // K22 duzenegi: sunucu /sponsor'da fazla tahsil eder
+    olculen(sigan)
+    // Birinci basis: ucret tavani asimi; tahsil EDILDI ve makbuz yazildi (hata BICIMI S1'in isi: burada yalniz asildigi sinanir)
+    await expect(calistir([APPROVE, bolunme], { quoted: { transferFee: 1 } })).rejects.toThrow(/asti/i)
+    expect(H.state.xc.paid.size).toBe(1)
+    await new Promise((r) => setTimeout(r, 0)) // makbuz yazimi atesle-unut
+    const kayit = structuredClone(store.data[KAYIT])
+    const [rec] = Object.values(kayit)
+    expect(rec.settlementId).toMatch(/^0x[0-9a-f]{64}$/)
+    const once = { sponsor: H.state.sponsorReqs.length, quote: H.state.quoteCount, nonce: H.state.nonceReads }
+    // Ikinci basis: taze figur cap'in ustunde (kapi sendOneOp'tan ONCE TAZE figure bakar): ret kapinin koduyla, hicbir sey istenmez
+    H.state.onSponsorCall = null
+    olculen(sigan + 1n)
+    await expect(calistir([APPROVE, bolunme], { quoted: { transferFee: 3 } })).rejects.toMatchObject({ code: ATS_OP_ABOVE_TX_CAP, permanent: true })
+    expect([H.state.sponsorReqs.length, H.state.quoteCount, H.state.nonceReads]).toEqual([once.sponsor, once.quote, once.nonce])
+    expect(H.state.relayCount).toBe(0)
+    expect(store.data[KAYIT]).toEqual(kayit) // makbuz kaydi depoda DURUR
+    // Ucuncu basis: figur sinira dondu: ayni makbuzla gider, ikinci tahsilat YOK
+    olculen(sigan)
+    const r = await calistir([APPROVE, bolunme], { quoted: { transferFee: 3 } })
+    expect(r.txHash).toBeTruthy()
+    expect(H.state.sponsorReqs.length).toBe(once.sponsor + 1)
+    expect(String(H.state.sponsorReqs.at(-1).settlement.id)).toBe(rec.settlementId)
+    expect(H.state.relayCount).toBe(1)
+    expect(H.state.xc.paid.size).toBe(1)
+  })
+
+  it('bootstrap: iki op da sponsor oncesi tek kontrolle durur', async () => {
+    H.state.status.mode = 'bootstrap'
+    const onProgress = vi.fn()
+    olculen(sigan + 1n)
+    await expect(calistir([APPROVE, bolunme], { onProgress })).rejects.toMatchObject({ code: ATS_OP_ABOVE_TX_CAP })
+    sifirIstek()
+    expect(onProgress).not.toHaveBeenCalled()
+    // Tam tavan: iki op de gecer ve ayni `gas` nesnesini paylasir (toplam iki istekte de cap).
+    olculen(sigan)
+    await calistir([APPROVE, bolunme])
+    expect(H.state.sponsorReqs).toHaveLength(2)
+    expect(H.state.sponsorReqs.map((r) => toplamGaz(r.gas))).toEqual([cap, cap])
   })
 })

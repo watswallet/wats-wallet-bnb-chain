@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const SRC = readFileSync(fileURLToPath(new URL('./background.js', import.meta.url)), 'utf8')
 
 function swapAtsDali() {
-  const bas = SRC.indexOf('if (atsSwap && isAtsChain(chainId))')
+  const bas = SRC.indexOf("if (sendPath === 'ats')")
   if (bas < 0) return null
   const son = SRC.indexOf('// GASLESS: approve + swap tek UserOp', bas)
   return SRC.slice(bas, son)

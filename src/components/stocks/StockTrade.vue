@@ -1071,11 +1071,13 @@ function onPrimary() {
 }
 
 // Katmandan gelen olaylar. Teklifi yenileme isini katman yapar (refresh); burasi yalniz gorunumu surer.
+// Hata kodunun bandi MOTORUN errorKey'idir (errorKeyOf): build reddi kodlari CoW kumesinde olmadigindan cowErrorKey onlari UNKNOWN yapardi (K32.6).
+// Bant omru: tutar yazma, yon / odeme tokeni degisimi, en az tutar / bakiyeye esitle dugmeleri, ihracci degisimi ve ana dugmeye basis siler; teklif yenilemesi silmez.
 function onConfirmExpired({ code } = {}) {
     if (code === 'STOCK_GATE') stockGate.refresh()
     confirmOpen.value = false
     justPlaced.value = false
-    bannerKey.value = code ? cowErrorKey(code) : 'stockTrade.quote.updated'
+    bannerKey.value = code ? errorKeyOf(code) : 'stockTrade.quote.updated'
 }
 function onConfirmPlaced() {
     justPlaced.value = true

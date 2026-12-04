@@ -8,6 +8,9 @@
 //     Red `{ error, code: 'LCX_REFUSED', lcxCode, lcxDetails }`, ulasilamazlik `LCX_UNAVAILABLE`. HICBIRI bugunku takas motoruna dusmez.
 //   - SWAP / ATS ucret teklifi: AYNI `lcxQuote` (ve `side`) geri gelir; arka plan kendi kaydiyla (quoteId -> ihracci) karsilastirir
 //     ve imzadan once islemi cihazda dogrular (LCX_TX_MISMATCH).
+//   - BUILD reddi (SWAP yaniti, LCX ekibi yaniti L4b): arka plan `LCX_UNAVAILABLE` + `lcxCode` doner (utils/lcx/calls.js lcxErrorBody); mapReply
+//     lcxCode'u okur: REFUSAL_CODE'daki kod kendi motor kodunu, baska HER dize PREPARE_REFUSED verir (lcxCode dize degilse bugunku LCX_UNAVAILABLE).
+//     Onay katmani bu kodlarda KAPANIR, kodun kendi cumlesi ekranin bandi olur ve teklif yenilenir (LCX_BUILD_REFUSAL_CODES / closesOnRefusal, K32.6).
 //   - `side` her mesajda ISTEGIN yonudur (R1): arka plan onu token konumlarindan turetilenle karsilastirir. Bilinmiyorsa alan
 //     GONDERILMEZ (null / baska deger LCX_QUOTE_MISMATCH olur); bu motor istegi hep yonuyle kurar.
 //
@@ -67,7 +70,8 @@ const UNVERIFIED_ERROR = /islem sonucu dogrulanamadi \(txHash: (0x[0-9a-fA-F]{64
 // Eslesme tablosu 1: `code: 'LCX_REFUSED'` yanitinin `lcxCode`u (LCX'in red kodu) -> motor kodu.
 const REFUSAL_CODE = Object.freeze({
   below_tolerance: ENGINE_ERROR.REF_PRICE_OFF,
-  off_reference: ENGINE_ERROR.REF_PRICE_OFF,
+  // off_reference: alinan hisse referansin belirgin ALTINDA (REF_PRICE_OFF'in ters yonu); kapali-piyasa donusumu YOK (LCX onu yalniz below_tolerance icin belgeler).
+  off_reference: ENGINE_ERROR.OFF_REFERENCE,
   no_reference_price: ENGINE_ERROR.NO_REFERENCE_PRICE,
   no_reference_rate: ENGINE_ERROR.NO_REFERENCE_PRICE,
   insufficient_liquidity: ENGINE_ERROR.INSUFFICIENT_LIQUIDITY,
@@ -87,10 +91,17 @@ const REFUSAL_CODE = Object.freeze({
   unref_cost: ENGINE_ERROR.UNREF_COST,
   unref_buy_paused: ENGINE_ERROR.UNREF_BUY_PAUSED,
   impact_too_high: ENGINE_ERROR.UNREF_COST,
-  pricing_unreliable: ENGINE_ERROR.UNREF_PRICE_OFF,
+  // pricing_unreliable: havuz fiyatina guvenilemiyor, havuz yenilenince denenir; UNREF_PRICE_OFF'un "daha kucuk tutar" onerisi dogru DEGIL.
+  pricing_unreliable: ENGINE_ERROR.PRICING_UNRELIABLE,
   transfer_tax: ENGINE_ERROR.RWA_EXCLUDED,
   transfer_blocked: ENGINE_ERROR.RWA_EXCLUDED,
+  // too_large_for_block: islem tek islem olarak calistirilamayacak kadar buyuk (LCX'in kodu ve bizim gonderim butcesi kuralimiz); hissede mevcut likidite cumlesi.
+  too_large_for_block: ENGINE_ERROR.INSUFFICIENT_LIQUIDITY,
 })
+// BUILD reddi (SWAP yaniti `LCX_UNAVAILABLE` + dize `lcxCode`, imzadan ONCE): mapReply'in bu yanittan uretebildigi motor kodlari = REFUSAL_CODE'un degerleri +
+// PREPARE_REFUSED (sirasi: ilk gorulme). Onay katmani bu kodlarda KAPANIR, kodun kendi cumlesi ekranin bandi olur ve teklif yenilenir (closesOnRefusal);
+// reddedilen teklif yanmis kalir (ikinci place QUOTE_USED), yani hicbir sey iki kez gonderilmez.
+export const LCX_BUILD_REFUSAL_CODES = Object.freeze([...new Set([...Object.values(REFUSAL_CODE), ENGINE_ERROR.PREPARE_REFUSED])])
 // Eslesme tablosu 2: arka plan yanitinin `code`u -> motor kodu. LCX_QUOTE_MISMATCH'in HER alani (lcxQuote, kind, chainId, stock,
 // side, payToken, amount, slippage ya da alansiz) ve LCX_REQUOTE ayni sonuca gider: onay katmani kapanir, teklif yenilenir.
 const BACKGROUND_CODE = Object.freeze({
@@ -175,8 +186,14 @@ function atsPayload(request) {
 const marketClosedIn = (reply) => isObject(reply.lcxDetails) && reply.lcxDetails.marketOpen === false
 
 // Arka plan yaniti -> kapali motor kodu. Tanimayan kod / metin icin `fallback`; sebep UYDURULMAZ ("rota yok" asla varsayilan degildir).
-// quote, place ve lcxReplyCode ayni tabloyu kullanir. marketOpen YALNIZ referans reddini (REF_PRICE_OFF) ayirir; baska kodlari etkilemez.
+// quote, place ve lcxReplyCode ayni tabloyu kullanir. marketOpen YALNIZ LCX_REFUSED yolunda below_tolerance reddini (REF_PRICE_OFF) ayirir; baska kodlari etkilemez.
 function mapReply(reply, fallback) {
+  // BUILD reddi (SWAP yaniti): arka plan `LCX_UNAVAILABLE` + `lcxCode` tasir (utils/lcx/calls.js lcxErrorBody). Tablodaki kod kendi motor kodunu, baska HER dize
+  // PREPARE_REFUSED verir (kapali kume; sebep uydurulmaz). Kapali-piyasa donusumu BURADA uygulanmaz: build yanitinda lcxDetails yoktur. `lcxCode` dize degilse
+  // (yok, sayi, null, nesne) bugunku tablo calisir (LCX_UNAVAILABLE).
+  if (reply.code === 'LCX_UNAVAILABLE' && typeof reply.lcxCode === 'string') {
+    return Object.hasOwn(REFUSAL_CODE, reply.lcxCode) ? REFUSAL_CODE[reply.lcxCode] : ENGINE_ERROR.PREPARE_REFUSED
+  }
   const refused = reply.code === 'LCX_REFUSED'
   const table = refused ? REFUSAL_CODE : BACKGROUND_CODE
   const key = refused ? reply.lcxCode : reply.code
@@ -483,6 +500,8 @@ export function createLcxEngine({ now = () => Date.now(), ttlMs = LCX_QUOTE_TTL_
 
     primaryAction: () => 'trade',
     place,
+    // Imza oncesi build reddi mi (LCX_BUILD_REFUSAL_CODES)? Onay katmani yalniz bunlarda kapanir; diger her motor kodu bugunku gibi katmanda kalir.
+    closesOnRefusal: (code) => LCX_BUILD_REFUSAL_CODES.includes(code),
     // CoW'a ozgu metin hisse ekraninda gorunmez: ag/zaman asimi/sunucu hatalari notr metne, FORBIDDEN genel hataya (pancake ile ayni).
     errorKey: (code) =>
       code === ENGINE_ERROR.NETWORK || code === ENGINE_ERROR.TIMEOUT || code === ENGINE_ERROR.SERVER

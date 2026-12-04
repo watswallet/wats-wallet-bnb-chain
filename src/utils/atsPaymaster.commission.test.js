@@ -154,7 +154,7 @@ vi.mock('ethers', async (importOriginal) => {
 })
 
 const {
-  executeAtsTransfer, _resetAtsStatusCache, _resetPaymasterAllowlist, _setAtsSettlementStore,
+  executeAtsTransfer, quoteAtsTransfer, _resetAtsStatusCache, _resetPaymasterAllowlist, _setAtsSettlementStore,
 } = await import('./atsPaymaster')
 
 const BATCH_IFACE = new realEthers.Interface([
@@ -726,5 +726,55 @@ describe('bootstrap butce kapisi (BSC)', () => {
     H.state.atsBalance = 0n
     await expect(send()).resolves.toBeTruthy()
     expect(H.state.balanceReads).toBe(0)
+  })
+})
+
+// --- T7 (spec 4.4.2): LCX ucret ONIZLEMESI komisyon tohumu > 0 iken ---------------------------
+// Onizleme (build'siz) swap cagrisi `data: '0x'` yer tutucusu ve `lcxGas.standIn` tasir. Komisyon bugun kapali (2026-11-20 sahip
+// karari) ama yeniden acilirsa tohum > 0 olur: teklif callData'si [komisyon transferi, ...cagrilar] olarak kurulur ve yer
+// tutucu kodlayicilar icin gecerlidir (buildBatchCallData yalniz to/value/data okur; lcxGas callData'ya GIRMEZ).
+//
+// TEK BILGI KAYBI: odeme devrinde (`findPrepaid`, spec 6.5) "same" eslesmesi callData ESITLIGINE bakar ve yer tutucuyla TUTMAZ;
+// "carry" (yalniz tutar) calisir. Gonderim kilidi zaten gercek callData ile yeniden alinir ve onizleme kilidini hic kullanmaz,
+// yani bu, ekranda "bu islem zaten odendi" rozetinin onizlemede gorunmemesinden ibarettir; yanlis odeme yolu degildir.
+describe('quoteAtsTransfer: yer tutuculu LCX onizlemesi komisyon tohumuyla', () => {
+  const PLACEHOLDER_SWAP = { to: ROUTER, value: '0', data: '0x', lcxGas: { standIn: 1_000_000n } }
+  const onizle = () => quoteAtsTransfer({
+    chainId: 56, rpcUrl: 'http://rpc', address: ADDR, calls: [APPROVE_CALL, PLACEHOLDER_SWAP], opKind: 'swap',
+  })
+
+  it('komisyon tohumu > 0: FIRLATMAZ, teklif doner ve komisyon kilitlenir', async () => {
+    withCommission('4200')
+    const r = await onizle()
+    expect(r.ready).toBe(true)
+    expect(r.commissionAts).toBe('4200')
+    expect(r.transferFee).toBeGreaterThan(0)
+    expect(r.prepaid).toBeNull()
+  })
+
+  it('/quote callData\'si komisyon + gercek approve + yer tutucu swap; lcxGas callData\'ya girmez', async () => {
+    withCommission('4200')
+    await onizle()
+    const calls = decodeBatch(H.state.quoteCalls[0].callData)
+    expect(calls).toHaveLength(3)
+    expect(calls[0].data).toBe(ERC20_IFACE.encodeFunctionData('transfer', [TREASURY, 4200n]))
+    expect(calls[1].data).toBe(APPROVE_CALL.data)
+    expect(calls[2].target.toLowerCase()).toBe(ROUTER.toLowerCase())
+    expect(calls[2].data).toBe('0x') // yer tutucu aynen
+  })
+
+  it('gaz: komisyon transferi tahmine GIRMEZ, approve olculur, yer tutucu standIn olarak katilir', async () => {
+    withCommission('4200')
+    const r = await onizle()
+    // sahte saglayici her tahmin icin 40000n doner: approve 40000 - 21000 + 15000 = 34000; + standIn 1.000.000; %25 marj
+    expect(r.gas.callGasLimit).toBe(((34_000n + 1_000_000n) * 125n + 99n) / 100n)
+    expect(r.callGasLimit).toBe('1292500')
+  })
+
+  it('tohum 0 iken de ayni onizleme (komisyon kapali): FIRLATMAZ', async () => {
+    withCommission('0')
+    const r = await onizle()
+    expect(r.commissionAts).toBe('0')
+    expect(decodeBatch(H.state.quoteCalls[0].callData)).toHaveLength(2)
   })
 })

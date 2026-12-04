@@ -11,6 +11,12 @@
 //      yurutme kodlari ekranda hata metniyle kalir (ana sayfaya gidilmez). LCX DISI retler (kodsuz { error }, tanimsiz kod)
 //      bugunku yol gibi ana sayfaya gider: islem karti sebebiyle orada (M3).
 //  (4) Teklif gaz tahmini tasimiyorsa (totalCost null) native gaz uyarisi SWAP_GAS_FALLBACK x gaz fiyatiyla kurulur (M1).
+//  (5) BUILD reddi (LCX_UNAVAILABLE + dize lcxCode) ve SWAP yaniti LCX_REFUSED ekranda KALIR: ayni hesap / mod, ag, cift ve miktarda teklif
+//      yenilemesi silmez; yanit beklenirken bu kapsam degistiyse gec gelen red yazilmaz (K32.4, K32.5).
+//  (6) Ekran SWAP yaniti beklenirken kapandiysa (onUnmounted) gec gelen yanit teklif zamanlayicisini YENIDEN KURMAZ (K38.3).
+//  (7) SWAP yaniti beklenirken (ya da basis sirasinda depo okunurken) hesap / mod, ag, cift ya da miktar degistiyse HICBIR bildirim yazilmaz; kapsam
+//      GONDERILEN mesajdan kurulur (K44).
+//  (8) Teklif kartinda "Minimum received" satiri (T28, K57): deger swapData.minimumReceived'in KENDISI (yuvarlanmaz) + cikti sembolu, etiket stockTrade.confirm.minReceive.
 //
 // Iddialar CEVRILMIS (en) metin uzerinde; SSR sablon yorumlarini ciktiya bastigi icin yorumlar atilir.
 // 'vue' mock'u BURADA, dosyanin KENDISINDE olmak ZORUNDA (bkz. test-utils/ssrRender.js).
@@ -82,6 +88,10 @@ import { cryptoStore } from '../store/crypto'
 import Swap from './Swap.vue'
 import supported_chains from '../data/supported_chains.json'
 import en from '../i18n/locales/en.json'
+import trDil from '../i18n/locales/tr.json'
+import { lcxSwapData } from '../utils/lcx/mapQuote.js'
+import stableTeklif from '../utils/lcx/fixtures/stable-quote-base-usdc-usdt.json'
+import settleBodies from '../utils/lcx/fixtures/settle-bodies.json'
 import { LCX_EXEC_CODES, LCX_SHARED_CODES } from '../utils/lcx/calls'
 import { SWAP_GAS_FALLBACK } from '../utils/nativeReserve'
 import { readFileSync } from 'node:fs'
@@ -316,6 +326,12 @@ describe('Swap.vue (SSR) -- LCX: red (LCX_REFUSED)', () => {
         ['no_reference_rate', 'swap.lcx.noReferenceRate'],
         ['excluded_coin', 'swap.lcx.excluded'],
         ['use_rwa', 'swap.lcx.useStocks'],
+        ['off_reference', 'swap.lcx.offReference'],
+        ['impact_too_high', 'swap.lcx.impactTooHigh'],
+        ['transfer_tax', 'swap.lcx.transferRestricted'],
+        ['transfer_blocked', 'swap.lcx.transferRestricted'],
+        ['pricing_unreliable', 'swap.lcx.pricingUnreliable'],
+        ['not_a_stablecoin', 'swap.lcx.notAStablecoin'],
     ]
     for (const [lcxCode, anahtar] of DOGRU_METIN) {
         it(`${lcxCode} -> ${anahtar} metni gorunur, dugme kapali, teklif temizlenir`, async () => {
@@ -539,6 +555,556 @@ describe('Swap.vue (SSR) -- LCX: SWAP yaniti', () => {
             expect(html).not.toContain(esc(T('swap.lcx.requoted')))
         })
     }
+
+    // BUILD reddi (LCX ekibinin yaniti, L4a): arka plan imzadan ONCE `LCX_UNAVAILABLE` + `lcxCode` dondurur ve ekran kodu cumleye cevirir.
+    // Kural: lcxCode dize degil / yok -> swap.lcx.unavailable; tabloda VAR (insufficient_liquidity haric: {max} build'de deger tasimaz) ->
+    // tablodaki cumle; baska her dize -> swap.lcx.refused ("hazirlanamadi, hicbir sey gonderilmedi": sebep uydurulmaz).
+    describe('Swap.vue (SSR) -- LCX: build reddi (LCX_UNAVAILABLE + lcxCode)', () => {
+        const BUILD_CUMLE = [
+            ['below_tolerance', 'swap.lcx.belowTolerance'],
+            ['off_reference', 'swap.lcx.offReference'],
+            ['off_peg', 'swap.lcx.offPeg'],
+            ['no_reference_rate', 'swap.lcx.noReferenceRate'],
+            ['no_reference_price', 'swap.lcx.noReferenceRate'],
+            ['excluded_coin', 'swap.lcx.excluded'],
+            ['excluded', 'swap.lcx.excluded'],
+            ['use_rwa', 'swap.lcx.useStocks'],
+            ['impact_too_high', 'swap.lcx.impactTooHigh'],
+            ['too_large_for_block', 'swap.lcx.tooLargeForBlock'],
+            ['transfer_tax', 'swap.lcx.transferRestricted'],
+            ['transfer_blocked', 'swap.lcx.transferRestricted'],
+            ['pricing_unreliable', 'swap.lcx.pricingUnreliable'],
+            ['not_a_stablecoin', 'swap.lcx.notAStablecoin'],
+        ]
+        // Tabloda olmayan her dize ve Object.prototype uyeleri ('constructor', '__proto__', ...): `in` ya da dogrudan indeks okuma
+        // bunlari tablo girdisi sanirdi; yalnizca KENDI anahtarlari sayilir.
+        const BUILD_GENEL = ['insufficient_liquidity', 'slippage_mismatch', 'maker_unsupported', 'route_not_executable', 'bad_request', 'bad_recipient',
+            'reserve_balance', 'decimals_mismatch', 'decimals_required', 'bad_deadline', 'native_is_a_token', 'bad_tolerance', 'no_route',
+            'yeni_bir_kod', '', 'constructor', '__proto__', 'toString', 'hasOwnProperty']
+        const DIZE_DEGIL = [5, null, {}, [], true]
+
+        // Ortak sonuc: ekranda kalinir, tek SWAP, yeni teklif yok, teklif dongusu yeniden kurulur; bildirim kodun karsiligidir.
+        const reddet = async (govde, anahtar, uclu, opts = {}) => {
+            yanitlar.takas = [govde]
+            const { state } = await ciz(opts)
+            await state.swap()
+            expect(pageStore().currentPage).toBe('swap')
+            expect(swapSayisi()).toBe(1)
+            expect(teklifSayisi()).toBe(0)
+            expect(state.lcxNotice).toMatchObject({ key: anahtar, tone: 'error' })
+            expect(konsol).toHaveBeenCalledWith('LCX takas reddedildi:', 'LCX_UNAVAILABLE', uclu)
+            expect(zamanlayici).toHaveBeenLastCalledWith(expect.any(Function), 10000)
+            return state
+        }
+        const gorunenBildirim = (state, opts = {}) => gorunum((s) => { s.lcxNotice = state.lcxNotice }, opts)
+
+        for (const [lcxCode, anahtar] of BUILD_CUMLE) {
+            it(`build ${lcxCode} -> ${anahtar} (tablodaki kendi cumlesi)`, async () => {
+                const state = await reddet(hata('LCX_UNAVAILABLE', { lcxCode }), anahtar, lcxCode)
+                const html = await gorunenBildirim(state)
+                expect(html).toContain(esc(T(anahtar)))
+                expect(html).not.toContain(esc(T('swap.lcx.refused')))
+                expect(html).not.toContain(esc(T('swap.lcx.unavailable')))
+            })
+        }
+
+        for (const lcxCode of BUILD_GENEL) {
+            it(`build ${JSON.stringify(lcxCode)} -> swap.lcx.refused: "{max}" ve "yanit vermiyor" cumlesi YOK`, async () => {
+                const state = await reddet(hata('LCX_UNAVAILABLE', { lcxCode }), 'swap.lcx.refused', lcxCode)
+                const html = await gorunenBildirim(state)
+                expect(html).toContain(esc(T('swap.lcx.refused')))
+                expect(html).not.toContain('{max}')
+                expect(html).not.toContain(esc(T('swap.lcx.unavailable')))
+            })
+        }
+
+        it('build insufficient_liquidity + lcxDetails.fillsUpTo -> swap.lcx.refused ({max} build de deger tasimaz, sayi basilmaz)', async () => {
+            const govde = hata('LCX_UNAVAILABLE', { lcxCode: 'insufficient_liquidity', lcxDetails: { fillsUpTo: '1000' } })
+            const state = await reddet(govde, 'swap.lcx.refused', 'insufficient_liquidity')
+            const html = await gorunenBildirim(state)
+            expect(html).toContain(esc(T('swap.lcx.refused')))
+            expect(html).not.toContain('{max}')
+            expect(html).not.toContain(esc(T('swap.lcx.insufficientLiquidity').replace('{max}', '1000')))
+        })
+
+        for (const lcxCode of DIZE_DEGIL) {
+            it(`build lcxCode dize degil (${JSON.stringify(lcxCode)}) -> swap.lcx.unavailable`, async () => {
+                const state = await reddet(hata('LCX_UNAVAILABLE', { lcxCode }), 'swap.lcx.unavailable', lcxCode ?? '')
+                const html = await gorunenBildirim(state)
+                expect(html).toContain(esc(T('swap.lcx.unavailable')))
+                expect(html).not.toContain(esc(T('swap.lcx.refused')))
+            })
+        }
+
+        it('build lcxCode alani yok -> swap.lcx.unavailable (hizmet yok, kapi kapali, gizli hesap: sebep LCX reddi degil)', async () => {
+            const state = await reddet(hata('LCX_UNAVAILABLE'), 'swap.lcx.unavailable', '')
+            const html = await gorunenBildirim(state)
+            expect(html).toContain(esc(T('swap.lcx.unavailable')))
+            expect(html).not.toContain(esc(T('swap.lcx.refused')))
+        })
+
+        it('tr: build impact_too_high -> tam diyakritikli Turkce cumle', async () => {
+            const state = await reddet(hata('LCX_UNAVAILABLE', { lcxCode: 'impact_too_high' }), 'swap.lcx.impactTooHigh', 'impact_too_high', { locale: 'tr' })
+            const html = await gorunenBildirim(state, { locale: 'tr' })
+            expect(html).toContain('Bu tutar fiyatı çok fazla oynatır. Daha küçük bir tutar deneyin.')
+        })
+    })
+
+    // K32.4: BUILD reddi (LCX_UNAVAILABLE + dize lcxCode) ekranda KALIR: ayni cift ve miktar icin 10 sn'lik saglikli ya da basarisiz yenileme onu silmez;
+    // cift / miktar degisince, ag / hesap degisince ve yeni onay denemesinde silinir. Dugme KILITLENMEZ. Kalici olmayan bildirimler bugunku gibi silinir.
+    // SSR'da izleyiciler calismaz: "cift ya da miktar degisti" burada bilesen durumunu elle degistirip teklif turunu calistirarak olculur (kalici
+    // bildirim hesap / mod sayaci + ag + giris + cikis + miktar kimligini tasir, silmeyi yenileme yolu kimlik karsilastirmasiyla yapar).
+    describe('Swap.vue (SSR) -- LCX: build reddi ekranda kalir (K32.4)', () => {
+        const KALICI = [
+            ['transfer_tax', 'swap.lcx.transferRestricted'], ['transfer_blocked', 'swap.lcx.transferRestricted'], ['too_large_for_block', 'swap.lcx.tooLargeForBlock'],
+            ['pricing_unreliable', 'swap.lcx.pricingUnreliable'], ['off_peg', 'swap.lcx.offPeg'], ['off_reference', 'swap.lcx.offReference'],
+            ['impact_too_high', 'swap.lcx.impactTooHigh'], ['yeni_bir_kod', 'swap.lcx.refused'],
+        ]
+        // basistan sonra handleLcxSwapResponse startQuoteTimer ile 10 sn'lik donguyu kurar: son kurulan tik.
+        const tik = () => zamanlayici.mock.calls.at(-1)
+        const saglikli = () => [{ success: true, data: YENI_LCX_VERISI }]
+        const redle = async (lcxCode, opts = {}) => {
+            yanitlar.takas = [hata('LCX_UNAVAILABLE', { lcxCode })]
+            const r = await ciz(opts)
+            await r.state.swap()
+            return r.state
+        }
+
+        for (const [lcxCode, anahtar] of KALICI) {
+            it(`${lcxCode}: 10 sn tiki saglikli teklifle gelse de ${anahtar} ekranda KALIR; dugme kilitli degil`, async () => {
+                const state = await redle(lcxCode)
+                expect(state.lcxNotice).toMatchObject({ key: anahtar, tone: 'error' })
+                const [tikla, ms] = tik()
+                expect(ms).toBe(10000)
+                yanitlar.teklif = saglikli()
+                await tikla()
+                expect(teklifSayisi()).toBe(1)
+                expect(state.swapData.lcxQuote.quoteId).toBe('q-2')
+                expect(state.quoteError).toBeNull()
+                expect(state.lcxNotice).toMatchObject({ key: anahtar, tone: 'error' })
+                expect(typeof state.lcxNotice.scope).toBe('string')
+                expect(state.isValid()).toBe(true)
+                const html = await gorunum((s) => { s.lcxNotice = state.lcxNotice })
+                expect(html).toContain(esc(T(anahtar)))
+            })
+        }
+
+        it.each([
+            ['kodsuz teklif hatasi', { error: 'bir seyler ters gitti' }, 'unknown'],
+            ['LCX teklif reddi (LCX_REFUSED off_peg)', { error: 'LCX reddetti: off_peg', code: 'LCX_REFUSED', lcxCode: 'off_peg' }, 'lcx'],
+            ['miktar cok buyuk (insufficient_liquidity)', { error: 'LCX reddetti: insufficient_liquidity', code: 'LCX_REFUSED', lcxCode: 'insufficient_liquidity' }, 'amount'],
+            ['firlatan teklif istegi (catch dali)', new Error('Extension context invalidated'), 'unknown'],
+        ])('BASARISIZ yenileme (%s): build reddi bildirimi yine KALIR', async (_ad, teklif, quoteError) => {
+            const state = await redle('transfer_tax')
+            yanitlar.teklif = [teklif]
+            await tik()[0]()
+            expect(state.quoteError).toBe(quoteError)
+            expect(state.swapData).toBeNull()
+            expect(state.lcxNotice).toMatchObject({ key: 'swap.lcx.transferRestricted', tone: 'error' })
+        })
+
+        it.each([
+            ['miktar 5 -> 6', (s) => { s.inTokenAmount = 6 }],
+            ['miktar yazimi 5 -> "5.0"', (s) => { s.inTokenAmount = '5.0' }],
+            ['cikis tokeni USDT -> USDC', () => { cryptoStore().swap.outToken = USDC6 }],
+            ['giris tokeni CAKE -> USDC', () => { cryptoStore().swap.inToken = USDC6 }],
+            ['ag BSC -> Polygon', () => { networkStore().currentNetwork = supported_chains.find((c) => c.chainId === 137) }],
+        ])('%s: ayni cift ve miktar OLMAYAN bir yenileme bildirimi siler', async (_ad, degistir) => {
+            const state = await redle('transfer_tax')
+            const [tikla] = tik()
+            degistir(state)
+            yanitlar.teklif = saglikli()
+            await tikla()
+            expect(state.lcxNotice).toBeNull()
+        })
+
+        it.each([
+            ['miktar 5 -> 6, basarisiz teklif', (s) => { s.inTokenAmount = 6 }, { error: 'bir seyler ters gitti' }],
+            ['miktar 5 -> 6, firlatan teklif istegi', (s) => { s.inTokenAmount = 6 }, new Error('x')],
+        ])('%s: bildirim yine silinir', async (_ad, degistir, teklif) => {
+            const state = await redle('transfer_tax')
+            const [tikla] = tik()
+            degistir(state)
+            yanitlar.teklif = [teklif]
+            await tikla()
+            expect(state.lcxNotice).toBeNull()
+        })
+
+        it('Swap dugmesi kilitlenmez: red + tik sonrasi ikinci basis yine bir SWAP gonderir (yeni teklifle) ve bildirimi siler', async () => {
+            yanitlar.takas = [hata('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' }), { success: true, hash: '0xuserop' }]
+            const { state } = await ciz()
+            await state.swap()
+            yanitlar.teklif = saglikli()
+            await tik()[0]()
+            expect(state.isValid()).toBe(true)
+            await state.swap()
+            const swaplar = mesajlar.filter((m) => m.type === 'SWAP')
+            expect(swaplar).toHaveLength(2)
+            expect(swaplar[1].message.lcxQuote.quoteId).toBe('q-2')
+            expect(state.lcxNotice).toBeNull()
+            expect(pageStore().currentPage).toBe('home')
+        })
+
+        it('ayni basis baska bir redle donerse yeni cumle yazilir (eskisi kalmaz)', async () => {
+            yanitlar.takas = [hata('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' }), hata('LCX_UNAVAILABLE', { lcxCode: 'off_peg' })]
+            const { state } = await ciz()
+            await state.swap()
+            expect(state.lcxNotice).toMatchObject({ key: 'swap.lcx.transferRestricted' })
+            await state.swap()
+            expect(state.lcxNotice).toMatchObject({ key: 'swap.lcx.offPeg', tone: 'error' })
+            expect(swapSayisi()).toBe(2)
+            expect(pageStore().currentPage).toBe('swap')
+        })
+
+        it('SWAP yaniti beklenirken baslayan teklif (gorunurluk isleyicisi) red yazildiktan SONRA donse de bildirim kalir', async () => {
+            yanitlar.takas = [hata('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' })]
+            const { state } = await ciz()
+            const yedek = globalThis.chrome.runtime.sendMessage
+            let teklifiSal = null
+            let bekleyen = null
+            globalThis.chrome.runtime.sendMessage = (msg) => {
+                if (msg.type === 'SWAP_QUOTE') return new Promise((coz) => { teklifiSal = () => coz({ success: true, data: YENI_LCX_VERISI }) })
+                if (msg.type === 'SWAP') bekleyen = state.getSwapData() // SWAP yaniti donmeden BASLAR
+                return yedek(msg)
+            }
+            await state.swap()
+            for (let i = 0; i < 20 && !teklifiSal; i++) await new Promise((r) => setTimeout(r, 1))
+            expect(typeof teklifiSal).toBe('function')
+            expect(state.lcxNotice).toMatchObject({ key: 'swap.lcx.transferRestricted' })
+            teklifiSal()
+            await bekleyen
+            expect(state.swapData.lcxQuote.quoteId).toBe('q-2')
+            expect(state.lcxNotice).toMatchObject({ key: 'swap.lcx.transferRestricted', tone: 'error' })
+        })
+
+        it('miktar SWAP yaniti beklenirken degisirse red YAZILMAZ (sebep yeni miktara yapistirilmaz): ekranda kalinir, 10 sn dongusu kurulur', async () => {
+            yanitlar.takas = [hata('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' })]
+            const { state } = await ciz()
+            const yedek = globalThis.chrome.runtime.sendMessage
+            globalThis.chrome.runtime.sendMessage = (msg) => {
+                if (msg.type === 'SWAP') state.inTokenAmount = 6
+                return yedek(msg)
+            }
+            await state.swap()
+            expect(state.lcxNotice).toBeNull()
+            expect(pageStore().currentPage).toBe('swap')
+            expect(swapSayisi()).toBe(1)
+            expect(zamanlayici).toHaveBeenLastCalledWith(expect.any(Function), 10000)
+        })
+
+        it('hesap / mod SWAP yaniti beklenirken degisirse (onQuoteScopeChange) red YAZILMAZ: eski hesabin reddi yeni hesabin ekranina yapismaz', async () => {
+            yanitlar.takas = [hata('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' })]
+            const { state } = await ciz()
+            const yedek = globalThis.chrome.runtime.sendMessage
+            let degisim = null
+            globalThis.chrome.runtime.sendMessage = (msg) => {
+                if (msg.type === 'SWAP') degisim = state.onQuoteScopeChange()
+                return yedek(msg)
+            }
+            await state.swap()
+            await degisim
+            expect(state.lcxNotice).toBeNull()
+            expect(pageStore().currentPage).toBe('swap')
+            expect(swapSayisi()).toBe(1)
+        })
+
+        // K44: SWAP yaniti, SWAP gonderilirken ekranda olan islemin yanitidir. Yanit beklenirken (ya da basis sirasinda depo okunurken) hesap / mod, ag, cift ya da
+        // miktar degistiyse HICBIR bildirim yazilmaz: kalici build reddi, kisa omurlu hata ("gonderilmedi", bakiye ...) ve "fiyat degisti" ayni kurala baglidir.
+        // Kapsam = basis anindaki hesap / mod sayaci + GONDERILEN mesajin ag / cift / miktar alanlari (reddedilen islem ne ise o, mesaj depo okumasindan SONRA kurulur).
+        describe('Swap.vue (SSR) -- LCX: bayat SWAP yaniti hicbir bildirim yazmaz (K44)', () => {
+            const REDDEDEN_GOVDE = { error: 'LCX reddetti: use_rwa', code: 'LCX_REFUSED', lcxCode: 'use_rwa' }
+            // yanitta: SWAP gonderilirken (yanit beklenirken) calisir; depoda: basisin depo okumasi (swap_slippage / active_account) sirasinda calisir.
+            // Ikisi de ekran durumunu elle degistirir (SSR'da izleyiciler calismaz); donus: basis tamamlandiktan sonraki durum.
+            const basis = async (govde, { yanitta, depoda, ...opts } = {}) => {
+                yanitlar.takas = [govde]
+                const r = await ciz(opts)
+                const yedek = globalThis.chrome.runtime.sendMessage
+                globalThis.chrome.runtime.sendMessage = async (msg) => {
+                    if (msg.type === 'SWAP') await yanitta?.(r.state)
+                    return yedek(msg)
+                }
+                if (depoda) {
+                    const asil = globalThis.chrome.storage.local.get
+                    let ilk = true
+                    globalThis.chrome.storage.local.get = async (...a) => {
+                        if (ilk) { ilk = false; await depoda(r.state) }
+                        return asil(...a)
+                    }
+                }
+                await r.state.swap()
+                // Isleyici yolu tamamlandi: yutulan bir hata (swap error) bildirimin yazilmamasinin sebebi olamaz.
+                expect(konsol.mock.calls.filter((c) => c[0] === 'swap error')).toEqual([])
+                return r.state
+            }
+            const gidenCikis = () => gonderilenSwap().message.outTokenAddress
+            const BAYAT_GOVDE = [
+                ['LCX_TX_MISMATCH', hata('LCX_TX_MISMATCH', { field: 'recipient' })],
+                ['LCX_UNAVAILABLE (lcxCode yok)', hata('LCX_UNAVAILABLE')],
+                ['LCX_UNAVAILABLE + lcxCode 5', hata('LCX_UNAVAILABLE', { lcxCode: 5 })],
+                ['INSUFFICIENT_BALANCE', hata('INSUFFICIENT_BALANCE')],
+                ['ONCHAIN_FAILED', hata('ONCHAIN_FAILED')],
+                ['LCX_REQUOTE ("fiyat degisti")', hata('LCX_REQUOTE')],
+                ['LCX_QUOTE_MISMATCH ("fiyat degisti")', hata('LCX_QUOTE_MISMATCH')],
+                ['build reddi (LCX_UNAVAILABLE + transfer_tax)', hata('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' })],
+                ['LCX_REFUSED (use_rwa)', REDDEDEN_GOVDE],
+            ]
+            const BAYAT_DEGISIM = [
+                ['hesap / mod (onQuoteScopeChange)', (s) => s.onQuoteScopeChange()],
+                ['miktar 5 -> 6', (s) => { s.inTokenAmount = 6 }],
+                ['cikis tokeni USDT -> USDC', () => { cryptoStore().swap.outToken = USDC6 }],
+                ['ag BSC -> Polygon', () => { networkStore().currentNetwork = supported_chains.find((c) => c.chainId === 137) }],
+            ]
+
+            describe.each(BAYAT_GOVDE)('yanit %s', (_ad, govde) => {
+                it.each(BAYAT_DEGISIM)('yanit beklenirken %s degisirse bildirim YAZILMAZ: ekranda kalinir, tek SWAP', async (_d, degistir) => {
+                    const state = await basis(govde, { yanitta: degistir })
+                    expect(state.lcxNotice).toBeNull()
+                    expect(pageStore().currentPage).toBe('swap')
+                    expect(swapSayisi()).toBe(1)
+                })
+            })
+
+            it('kontrol: degisim yanit beklenirken geri alinirsa (miktar 5 -> 6 -> 5) yanit AYNI isleme aittir: bildirim yazilir', async () => {
+                const kisa = await basis(hata('LCX_TX_MISMATCH', { field: 'recipient' }), { yanitta: (s) => { s.inTokenAmount = 6; s.inTokenAmount = 5 } })
+                expect(kisa.lcxNotice).toMatchObject({ key: 'swap.lcx.txMismatch', tone: 'error' })
+                expect(kisa.lcxNotice.scope).toBeUndefined()
+                const kalici = await basis(REDDEDEN_GOVDE, { yanitta: (s) => { s.inTokenAmount = 6; s.inTokenAmount = 5 } })
+                expect(kalici.lcxNotice).toMatchObject({ key: 'swap.lcx.useStocks', tone: 'error' })
+                expect(typeof kalici.lcxNotice.scope).toBe('string')
+            })
+
+            it('kapsam verilmezse (basis kapsami yok) HICBIR bildirim yazilmaz: kapali-basarisiz', async () => {
+                const { state } = await ciz()
+                expect(await state.handleLcxSwapResponse(hata('LCX_TX_MISMATCH', { field: 'recipient' }))).toBe(true)
+                expect(await state.handleLcxSwapResponse(REDDEDEN_GOVDE)).toBe(true)
+                expect(state.lcxNotice).toBeNull()
+            })
+
+            // Depo okumasi (await) basis kapsami alindiktan SONRA biter ve mesaj ondan sonra kurulur: kapsam mesajdan okunmali.
+            describe('basis kapsami GONDERILEN mesajdan kurulur (depo okumasi sirasinda degisim)', () => {
+                it.each([
+                    ['LCX_REFUSED (use_rwa)', REDDEDEN_GOVDE, 'swap.lcx.useStocks', true],
+                    ['LCX_TX_MISMATCH', hata('LCX_TX_MISMATCH', { field: 'recipient' }), 'swap.lcx.txMismatch', false],
+                ])('%s: cift depo okumasi sirasinda degisir ve KALIR: reddedilen islem ekrandaki islemdir, bildirim yazilir', async (_ad, govde, anahtar, kalici) => {
+                    const state = await basis(govde, { depoda: () => { cryptoStore().swap.outToken = USDC6 } })
+                    expect(gidenCikis()).toBe(USDC6.address)
+                    expect(cryptoStore().swap.outToken.address).toBe(USDC6.address)
+                    expect(state.lcxNotice).toMatchObject({ key: anahtar, tone: 'error' })
+                    expect(typeof state.lcxNotice.scope).toBe(kalici ? 'string' : 'undefined')
+                    expect(pageStore().currentPage).toBe('swap')
+                })
+
+                it.each([
+                    ['LCX_REFUSED (use_rwa)', REDDEDEN_GOVDE],
+                    ['LCX_TX_MISMATCH', hata('LCX_TX_MISMATCH', { field: 'recipient' })],
+                ])('%s: cift depo okumasi sirasinda degisir, yanit beklenirken GERI doner: reddedilen islem ekrandaki islem DEGIL, bildirim YAZILMAZ', async (_ad, govde) => {
+                    const state = await basis(govde, {
+                        depoda: () => { cryptoStore().swap.outToken = USDC6 },
+                        yanitta: () => { cryptoStore().swap.outToken = USDT },
+                    })
+                    expect(gidenCikis()).toBe(USDC6.address)
+                    expect(cryptoStore().swap.outToken.address).toBe(USDT.address)
+                    expect(state.lcxNotice).toBeNull()
+                    expect(pageStore().currentPage).toBe('swap')
+                })
+
+                it('miktar depo okumasi sirasinda 5 -> 6 olur ve KALIR: giden miktar 6, bildirim yazilir; yanit beklenirken 5e donerse yazilmaz', async () => {
+                    const kalir = await basis(REDDEDEN_GOVDE, { depoda: (s) => { s.inTokenAmount = 6 } })
+                    expect(gonderilenSwap().message.amount).toBe('6')
+                    expect(kalir.lcxNotice).toMatchObject({ key: 'swap.lcx.useStocks', tone: 'error' })
+                    mesajlar.length = 0
+                    const doner = await basis(REDDEDEN_GOVDE, { depoda: (s) => { s.inTokenAmount = 6 }, yanitta: (s) => { s.inTokenAmount = 5 } })
+                    expect(gonderilenSwap().message.amount).toBe('6')
+                    expect(doner.lcxNotice).toBeNull()
+                })
+
+                it.each([
+                    ['LCX_REFUSED (use_rwa)', REDDEDEN_GOVDE],
+                    ['LCX_TX_MISMATCH', hata('LCX_TX_MISMATCH', { field: 'recipient' })],
+                ])('%s: hesap / mod depo okumasi sirasinda degisirse bildirim YAZILMAZ (hesap sayaci basis anindadir)', async (_ad, govde) => {
+                    const state = await basis(govde, { depoda: (s) => s.onQuoteScopeChange() })
+                    expect(swapSayisi()).toBe(1)
+                    expect(state.lcxNotice).toBeNull()
+                    expect(pageStore().currentPage).toBe('swap')
+                })
+            })
+        })
+
+        // KALICI OLMAYAN bildirimler bugunku gibi: scope tasimaz ve saglikli yenileme siler.
+        it.each([
+            ['LCX_TX_MISMATCH', hata('LCX_TX_MISMATCH', { field: 'recipient' }), 'swap.lcx.txMismatch'],
+            ['INSUFFICIENT_BALANCE', hata('INSUFFICIENT_BALANCE'), 'transactionStatus.errors.insufficientBalance'],
+            ['ONCHAIN_FAILED', hata('ONCHAIN_FAILED'), 'transactionStatus.errors.onchainFailed'],
+            ['LCX_UNAVAILABLE (lcxCode yok)', hata('LCX_UNAVAILABLE'), 'swap.lcx.unavailable'],
+            ['LCX_UNAVAILABLE + lcxCode 5', hata('LCX_UNAVAILABLE', { lcxCode: 5 }), 'swap.lcx.unavailable'],
+            ['LCX_UNAVAILABLE + lcxCode null', hata('LCX_UNAVAILABLE', { lcxCode: null }), 'swap.lcx.unavailable'],
+            ['LCX_UNAVAILABLE + lcxCode {}', hata('LCX_UNAVAILABLE', { lcxCode: {} }), 'swap.lcx.unavailable'],
+        ])('kalici DEGIL: %s bildirimi scope tasimaz ve 10 sn tikinda silinir (bugunku davranis)', async (_ad, govde, anahtar) => {
+            yanitlar.takas = [govde]
+            const { state } = await ciz()
+            await state.swap()
+            expect(state.lcxNotice).toMatchObject({ key: anahtar, tone: 'error' })
+            expect(state.lcxNotice.scope).toBeUndefined()
+            yanitlar.teklif = saglikli()
+            await tik()[0]()
+            expect(state.lcxNotice).toBeNull()
+        })
+
+        it('kalici DEGIL: "teklif yok" bildirimi (lcx motoru ama lcxQuote yok; SWAP hic gitmez) ve "fiyat degisti" tikta silinir', async () => {
+            const a = await ciz({ swapData: { ...TAKAS_VERISI, routerType: { name: 'lcx' } } })
+            await a.state.swap()
+            expect(swapSayisi()).toBe(0)
+            expect(a.state.lcxNotice).toMatchObject({ key: 'swap.lcx.unavailable' })
+            expect(a.state.lcxNotice.scope).toBeUndefined()
+            yanitlar.teklif = saglikli()
+            await tik()[0]()
+            expect(a.state.lcxNotice).toBeNull()
+            yanitlar.takas = [hata('LCX_REQUOTE')]
+            yanitlar.teklif = saglikli()
+            const b = await ciz()
+            await b.state.swap()
+            expect(b.state.lcxNotice).toMatchObject({ key: 'swap.lcx.requoted', tone: 'requote' })
+            expect(b.state.lcxNotice.scope).toBeUndefined()
+            await tik()[0]()
+            expect(b.state.lcxNotice).toBeNull()
+        })
+    })
+
+    // K32.5: SWAP yaniti `LCX_REFUSED` (genel takasta bir taraf LCX hissesi: arka plan kart acmadan ve imzadan ONCE `use_rwa` ile reddeder). Eskiden
+    // ekran bunu bir ekran kodu saymaz, kullaniciyi cumlesiz ana sayfaya gonderirdi. Simdi build reddi gibi: ekranda kalinir, kodun cumlesi tablodan
+    // (kendi anahtarlariyla) okunur, ayni omur (K32.4). Teklif LCX'ten olmasa da calisir (gercek yol: baska motorun teklifi ekranda).
+    describe('Swap.vue (SSR) -- LCX: SWAP yaniti LCX_REFUSED (K32.5)', () => {
+        const redGovde = (lcxCode, ekstra = {}) => ({ error: `LCX reddetti: ${lcxCode}`, code: 'LCX_REFUSED', lcxCode, ...ekstra })
+        const tik = () => zamanlayici.mock.calls.at(-1)
+        const BASKA_MOTOR = { swapData: { ...TAKAS_VERISI, routerType: { name: 'pancakeswap' } } }
+        const MOTORLAR = [['LCX teklifi ekranda', {}], ['baska motorun teklifi ekranda', BASKA_MOTOR]]
+        const CUMLE = [
+            ['use_rwa', 'swap.lcx.useStocks'], ['off_peg', 'swap.lcx.offPeg'], ['transfer_tax', 'swap.lcx.transferRestricted'], ['impact_too_high', 'swap.lcx.impactTooHigh'],
+            ['insufficient_liquidity', 'swap.lcx.refused'], ['yeni_bir_kod', 'swap.lcx.refused'], ['', 'swap.lcx.refused'],
+            ['constructor', 'swap.lcx.refused'], ['__proto__', 'swap.lcx.refused'], ['toString', 'swap.lcx.refused'], ['hasOwnProperty', 'swap.lcx.refused'],
+        ]
+        const DIZE_DEGIL = [undefined, 5, null, {}, [], true]
+
+        for (const [motor, opts] of MOTORLAR) {
+            for (const [lcxCode, anahtar] of CUMLE) {
+                it(`${motor}: LCX_REFUSED + ${JSON.stringify(lcxCode)} -> ${anahtar}; ekranda kalinir, tek SWAP, yeni teklif yok`, async () => {
+                    yanitlar.takas = [redGovde(lcxCode)]
+                    const { state } = await ciz(opts)
+                    await state.swap()
+                    expect(pageStore().currentPage).toBe('swap')
+                    expect(swapSayisi()).toBe(1)
+                    expect(teklifSayisi()).toBe(0)
+                    expect(state.lcxNotice).toMatchObject({ key: anahtar, tone: 'error' })
+                    expect(konsol).toHaveBeenCalledWith('LCX takas reddedildi:', 'LCX_REFUSED', lcxCode)
+                    expect(zamanlayici).toHaveBeenLastCalledWith(expect.any(Function), 10000)
+                    const html = await gorunum((s) => { s.lcxNotice = state.lcxNotice })
+                    expect(html).toContain(esc(T(anahtar)))
+                    expect(html).not.toContain('{max}')
+                })
+            }
+
+            for (const lcxCode of DIZE_DEGIL) {
+                it(`${motor}: LCX_REFUSED + lcxCode ${lcxCode === undefined ? 'yok' : JSON.stringify(lcxCode)} -> swap.lcx.unavailable`, async () => {
+                    yanitlar.takas = [{ error: 'LCX reddetti', code: 'LCX_REFUSED', ...(lcxCode === undefined ? {} : { lcxCode }) }]
+                    const { state } = await ciz(opts)
+                    await state.swap()
+                    expect(pageStore().currentPage).toBe('swap')
+                    expect(swapSayisi()).toBe(1)
+                    expect(state.lcxNotice).toMatchObject({ key: 'swap.lcx.unavailable', tone: 'error' })
+                    expect(konsol).toHaveBeenCalledWith('LCX takas reddedildi:', 'LCX_REFUSED', lcxCode ?? '')
+                    // K32.5 omru: lcxCode yok / dize degil de olsa LCX_REFUSED bildirimi KALICIDIR (ayni cift ve miktarda saglikli tik silmez)
+                    yanitlar.teklif = [{ success: true, data: opts.swapData ? { ...opts.swapData, expectedOutput: '4.8' } : YENI_LCX_VERISI }]
+                    await tik()[0]()
+                    expect(state.lcxNotice).toMatchObject({ key: 'swap.lcx.unavailable', tone: 'error' })
+                    expect(typeof state.lcxNotice.scope).toBe('string')
+                })
+            }
+        }
+
+        it('omur K32.4 ile ayni: baska motorun saglikli yenilemesi use_rwa cumlesini silmez; yeni basis siler', async () => {
+            yanitlar.takas = [redGovde('use_rwa'), { success: true, hash: '0xuserop' }]
+            const { state } = await ciz(BASKA_MOTOR)
+            await state.swap()
+            yanitlar.teklif = [{ success: true, data: { ...BASKA_MOTOR.swapData, expectedOutput: '4.8' } }]
+            await tik()[0]()
+            expect(state.swapData.routerType.name).toBe('pancakeswap')
+            expect(state.lcxNotice).toMatchObject({ key: 'swap.lcx.useStocks', tone: 'error' })
+            await state.swap()
+            expect(state.lcxNotice).toBeNull()
+            expect(pageStore().currentPage).toBe('home')
+        })
+
+        it('bugunku yol korunur: baska motor + LCX_UNAVAILABLE + lcxCode ve kodsuz hata ana sayfaya gider; STOCK_GATE metni kapi yoluna; success: true basaridir', async () => {
+            yanitlar.takas = [hata('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' })]
+            const a = await ciz(BASKA_MOTOR)
+            await a.state.swap()
+            expect(pageStore().currentPage).toBe('home')
+            expect(a.state.lcxNotice).toBeNull()
+            expect(konsol.mock.calls.filter((c) => c[0] === 'LCX takas reddedildi:')).toEqual([])
+            yanitlar.takas = [{ error: 'Insufficient balance.' }]
+            const b = await ciz(BASKA_MOTOR)
+            await b.state.swap()
+            expect(pageStore().currentPage).toBe('home')
+            expect(b.state.lcxNotice).toBeNull()
+            yanitlar.takas = [{ error: 'STOCK_GATE:IP_COUNTRY_ISSUER', code: 'LCX_REFUSED', lcxCode: 'use_rwa' }]
+            const c = await ciz()
+            await c.state.swap()
+            expect(pageStore().currentPage).toBe('swap')
+            expect(c.state.lcxNotice).toBeNull()
+            expect(konsol.mock.calls.filter((x) => x[0] === 'LCX takas reddedildi:')).toEqual([])
+            yanitlar.takas = [{ success: true, hash: '0x1', code: 'LCX_REFUSED', lcxCode: 'use_rwa' }]
+            const d = await ciz()
+            await d.state.swap()
+            expect(pageStore().currentPage).toBe('home')
+            expect(d.state.lcxNotice).toBeNull()
+        })
+    })
+
+    // K38.3: ekran SWAP yaniti beklenirken KAPANDIYSA (onUnmounted swapUnmounted bayragini yazar) gec gelen yanit teklif zamanlayicisini YENIDEN
+    // KURMAZ: kurulsaydi aralik kaldirilmis bilesende popup kapanana dek calisirdi. SSR'da onUnmounted calismaz: bayrak SWAP mesaji giderken bilesen
+    // durumundan elle yazilir (kapanis ani); onUnmounted'in onu yazdigi 'kaynak kilitleri'nde olculur.
+    describe('Swap.vue (SSR) -- LCX: kapanan ekranda teklif zamanlayicisi yeniden kurulmaz (K38.3)', () => {
+        const BASKA_MOTOR = { swapData: { ...TAKAS_VERISI, routerType: { name: 'pancakeswap' } } }
+        const kapatarakBas = async (yanit, opts) => {
+            yanitlar.takas = [yanit]
+            const { state } = await ciz(opts)
+            const yedek = globalThis.chrome.runtime.sendMessage
+            globalThis.chrome.runtime.sendMessage = (msg) => {
+                // SWAP gittigi anda ekran kapanir; o ana dek kurulan aralik sayilmaz.
+                if (msg.type === 'SWAP') { state.swapUnmounted = true; zamanlayici.mockClear() }
+                return yedek(msg)
+            }
+            await state.swap()
+            return state
+        }
+
+        it.each([
+            ['build reddi (LCX_UNAVAILABLE + transfer_tax)', hata('LCX_UNAVAILABLE', { lcxCode: 'transfer_tax' }), {}],
+            ['LCX_REFUSED use_rwa (baska motorun teklifi)', { error: 'LCX reddetti: use_rwa', code: 'LCX_REFUSED', lcxCode: 'use_rwa' }, BASKA_MOTOR],
+            ['LCX_TX_MISMATCH', hata('LCX_TX_MISMATCH', { field: 'recipient' }), {}],
+            ['LCX_REQUOTE (yeni teklif istenir)', hata('LCX_REQUOTE'), {}],
+            ['ilk alim kapisi reddi (STOCK_GATE)', { error: 'STOCK_GATE:IP_COUNTRY_ISSUER' }, {}],
+        ])('%s: yanit ekran kapandiktan SONRA gelirse aralik YENIDEN KURULMAZ', async (_ad, yanit, opts) => {
+            await kapatarakBas(yanit, opts)
+            expect(swapSayisi()).toBe(1)
+            expect(pageStore().currentPage).toBe('swap')
+            expect(zamanlayici).not.toHaveBeenCalled()
+        })
+
+        it('bekci: bayrak false iken startQuoteTimer 10 sn araligini kurar; bayrak true iken (kapanan ekran) HICBIR aralik kurmaz', async () => {
+            const acik = await ciz()
+            expect(acik.state.swapUnmounted).toBe(false)
+            zamanlayici.mockClear()
+            acik.state.startQuoteTimer()
+            expect(zamanlayici).toHaveBeenCalledTimes(1)
+            expect(zamanlayici).toHaveBeenLastCalledWith(expect.any(Function), 10000)
+            const kapali = await ciz()
+            zamanlayici.mockClear()
+            kapali.state.swapUnmounted = true
+            kapali.state.startQuoteTimer()
+            expect(zamanlayici).not.toHaveBeenCalled()
+        })
+    })
 
     it('LCX_TX_MISMATCH yaniti `field` tasir: ekranda ham alan adi YAZILMAZ', async () => {
         yanitlar.takas = [hata('LCX_TX_MISMATCH', { field: 'recipient' })]
@@ -804,7 +1370,7 @@ describe('Swap.vue (SSR) -- LCX: bildirim ve red durumu yeni teklifle temizlenir
 
 // Gorev L1: teklifi LCX yurutuyorsa teklif satirlarinin yaninda tek, sade bir ortaklik satiri (data-swap-lcx-credit, swap.poweredByLcx).
 // Baska motorun teklifinde, teklif yuklenirken ve LCX reddettiginde YOK.
-describe('Swap.vue (SSR) -- LCX: ortaklik satiri (Powered by LCX DEX)', () => {
+describe('Swap.vue (SSR) -- LCX: ortaklik satiri (Powered by LCX Liberty DEX)', () => {
     // Satir <p> icinde <img> ve <span> tasir: TUM <p> elemani kendi </p>'sine kadar alinir (ilk kapanista -</span>- durmaz).
     const satir = (html) => html.match(/<p\b[^>]*data-swap-lcx-credit[^>]*>[\s\S]*?<\/p>/)?.[0] ?? null
     const metin = (s) => s.replace(/<[^>]+>/g, '').trim()
@@ -824,11 +1390,11 @@ describe('Swap.vue (SSR) -- LCX: ortaklik satiri (Powered by LCX DEX)', () => {
         return null
     }
 
-    it('LCX teklifinde satir var, Ingilizce metin "Powered by LCX DEX"; teklif kartinin icinde (kur satiriyla)', async () => {
+    it('LCX teklifinde satir var, Ingilizce metin "Powered by LCX Liberty DEX"; teklif kartinin icinde (kur satiriyla)', async () => {
         const { html } = await ciz()
         const s = satir(html)
         expect(s).not.toBeNull()
-        expect(metin(s)).toBe('Powered by LCX DEX')
+        expect(metin(s)).toBe('Powered by LCX Liberty DEX')
         expect(html.match(/data-swap-lcx-credit/g)).toHaveLength(1)
         // Isaret: metinden ONCE gelen tek, dekoratif <img> (yerel dosya); satirda <svg> ve sinif bezegi (gradyan, golge, bulaniklik, halka, animasyon) yok.
         expect(s.match(/<img/g) ?? []).toHaveLength(1)
@@ -852,9 +1418,9 @@ describe('Swap.vue (SSR) -- LCX: ortaklik satiri (Powered by LCX DEX)', () => {
         expect(kart.indexOf('data-swap-lcx-credit')).toBeGreaterThan(kur)
     })
 
-    it('tr dilinde "LCX DEX ile"', async () => {
+    it('tr dilinde "LCX Liberty DEX ile"', async () => {
         const { html } = await ciz({ locale: 'tr' })
-        expect(metin(satir(html))).toBe('LCX DEX ile')
+        expect(metin(satir(html))).toBe('LCX Liberty DEX ile')
     })
 
     it('LCX olmayan teklifte satir YOK (motor baska, ya da motor lcx ama lcxQuote yok, ya da lcxQuote var ama motor baska)', async () => {
@@ -867,7 +1433,7 @@ describe('Swap.vue (SSR) -- LCX: ortaklik satiri (Powered by LCX DEX)', () => {
             const { html } = await ciz({ swapData })
             expect(html, JSON.stringify(swapData.routerType)).toContain(esc(T('swap.exchangeRate')))
             expect(html, JSON.stringify(swapData.routerType)).not.toContain('data-swap-lcx-credit')
-            expect(html).not.toContain('LCX DEX')
+            expect(html).not.toContain('LCX Liberty DEX')
             expect(html).not.toContain('lcx-dex-mark.svg')
         }
     })
@@ -892,6 +1458,203 @@ describe('Swap.vue (SSR) -- LCX: ortaklik satiri (Powered by LCX DEX)', () => {
         expect(sonra).not.toContain('data-swap-lcx-credit')
         expect(sonra).not.toContain('lcx-dex-mark.svg')
         expect(sonra).toContain(esc(T('swap.lcx.offPeg')))
+    })
+})
+
+// Gorev T28 (son inceleme I-2, K57): teklif kartinda "Minimum received" satiri. Deger `swapData.minimumReceived`'in KENDISIDIR (mapper'in
+// imzalanan en az ciktidan, cikti tokeninin ondaligiyla KIRPARAK bicimledigi dize): ekran yuvarlamaz, toFixed kullanmaz. Etiket MEVCUT
+// `stockTrade.confirm.minReceive` anahtaridir (yeni anahtar yok). Satir kur satirinin hemen ALTINDA, ortaklik satirinin USTUNDEdir;
+// `minimumReceived` bos olmayan bir dizeyse (hangi motordan gelirse gelsin) cizilir, yoksa satir hic yoktur. Degerler gercek `lcxSwapData` ciktisindan alinir.
+describe('Swap.vue (SSR) -- LCX: teklif kartinda Minimum received satiri (T28)', () => {
+    const STABLE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+    const STABLE_USDT = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2'
+    const metin = (s) => s.replace(/<[^>]+>/g, '').trim()
+    // Kapsamli stil niteligi (data-v-xxxx) sablon niteliklerinin arasina girer: iddialar onsuz bicime kurulur.
+    const cizSade = async (secenekler) => {
+        const sonuc = await ciz(secenekler)
+        return { ...sonuc, html: sonuc.html.replace(/ data-v-[0-9a-f]+/g, '') }
+    }
+    const degerEleman = (html) => html.match(/<span\b[^>]*data-swap-min-received[^>]*>[\s\S]*?<\/span>/)?.[0] ?? null
+    const degerMetni = (html) => {
+        const eleman = degerEleman(html)
+        expect(eleman, 'data-swap-min-received elemani').not.toBeNull()
+        return metin(eleman)
+    }
+    const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const etiket = () => esc(T('stockTrade.confirm.minReceive'))
+
+    // Gercek mapper ciktisi: kayitli stable teklifi (USDC -> USDT, Base) ve kayitli oturmus stable son govdeleri.
+    const STABLE_SECENEK = {
+        kind: 'stable', chainId: 8453, tokenIn: STABLE_USDC, tokenOut: STABLE_USDT, amountIn: '2000000', inDecimals: 6, outDecimals: 6,
+        slippagePercent: 0.5, slippageBps: 50, nativeSymbol: 'ETH',
+    }
+    const kayitliStable = () => lcxSwapData(structuredClone(stableTeklif.data), STABLE_SECENEK)
+    const oturmus = (vaka, govde) => {
+        const c = settleBodies.cases[vaka]
+        return lcxSwapData(structuredClone(settleBodies.bodies[govde].data), {
+            kind: c.kind, chainId: c.chainId, tokenIn: c.tokenIn, tokenOut: c.tokenOut, amountIn: c.amountIn, inDecimals: c.inDecimals,
+            outDecimals: c.outDecimals, slippagePercent: c.userBps / 100, slippageBps: c.userBps, nativeSymbol: 'ETH',
+        })
+    }
+    // [ad, mapper ciktisi, beklenen dize]: son rakami yuvarlamayla degisen degerler var (911.687409 -> 911.68741, 995.003685 -> 995.00369).
+    const MAPPER_VAKALARI = [
+        ['stable fikstur (USDC -> USDT)', kayitliStable, '1.99634'],
+        ['stable-base-u100 (son govde 017)', () => oturmus('stable-base-u100', '017'), '995.003685'],
+        ['stable-eur-base-u50 (son govde 213)', () => oturmus('stable-eur-base-u50', '213'), '911.687409'],
+    ]
+
+    it.each(MAPPER_VAKALARI)('%s: satir var; deger mapper dizesinin KENDISI + cikti sembolu (BUYUK harf); yuvarlanmis degil', async (_ad, uret, beklenen) => {
+        const swapData = uret()
+        expect(swapData.minimumReceived).toBe(beklenen)
+        const { html } = await cizSade({ swapData, inToken: USDC6, outToken: USDT })
+        expect(html.split('data-swap-min-received').length - 1).toBe(1)
+        const deger = degerEleman(html)
+        expect(deger).not.toBeNull()
+        // harfi harfine: mapper dizesi + bosluk + sembol
+        expect(metin(deger)).toBe(`${swapData.minimumReceived} USDT`)
+        // yuvarlama / toFixed izi yok: yuvarlanmis hicbir bicim gorunmez
+        for (const basamak of [0, 2, 4, 5]) {
+            const yuvarlak = Number(swapData.minimumReceived).toFixed(basamak)
+            if (yuvarlak !== swapData.minimumReceived) expect(metin(deger), `toFixed(${basamak})`).not.toBe(`${yuvarlak} USDT`)
+        }
+    })
+
+    it('son rakami yuvarlamayla degisecek vaka gercekten var (911.687409: 5 ondalikta 911.68741)', () => {
+        const dize = oturmus('stable-eur-base-u50', '213').minimumReceived
+        expect(dize).toBe('911.687409')
+        expect(Number(dize).toFixed(5)).toBe('911.68741')
+        expect(Number(dize).toFixed(5)).not.toBe(dize)
+    })
+
+    it('Number() ile okunsa tam sayiya yuvarlanacak dize ("0.999999999999999999") oldugu gibi gorunur', async () => {
+        expect(Number('0.999999999999999999')).toBe(1)
+        const { html } = await cizSade({ swapData: { ...LCX_VERISI, minimumReceived: '0.999999999999999999' }, outToken: USDT })
+        expect(degerMetni(html)).toBe('0.999999999999999999 USDT')
+    })
+
+    it('etiket MEVCUT stockTrade.confirm.minReceive metnidir (en: "Minimum received"; tr: dil dosyasindaki metin)', async () => {
+        const swapData = kayitliStable()
+        expect(T('stockTrade.confirm.minReceive')).toBe('Minimum received')
+        const { html } = await cizSade({ swapData })
+        expect(html).toContain(`<span>${etiket()}</span>`)
+        const trEtiket = esc(trDil.stockTrade.confirm.minReceive)
+        expect(trEtiket).not.toBe(etiket())
+        const tr = await cizSade({ swapData, locale: 'tr' })
+        expect(tr.html).toContain(`<span>${trEtiket}</span>`)
+        expect(tr.html).not.toContain(`<span>${etiket()}</span>`)
+    })
+
+    it('satir kartin icinde, kur satirinin HEMEN altinda ve ortaklik satirinin ustunde; kur ve beklenen cikti degismedi', async () => {
+        const swapData = kayitliStable()
+        const { html } = await cizSade({ swapData, inToken: USDC6, outToken: USDT })
+        const kart = html.indexOf('data-swap-quote-card')
+        const kurSatiri = `<span>${reEsc(esc(T('swap.exchangeRate')))}</span><span class="[^"]*">1 USDC ≈ ${reEsc(swapData.exchangeRate)} USDT</span></div>`
+        // kur satiri kapanir kapanmaz minimum satiri acilir (arada baska satir yok)
+        const bitisik = new RegExp(`${kurSatiri}<div class="[^"]*"><span>${reEsc(etiket())}</span><span data-swap-min-received(?:="")? class="[^"]*">`)
+        expect(bitisik.test(html), 'minimum satiri kur satirinin hemen altinda').toBe(true)
+        expect(html.search(bitisik)).toBeGreaterThan(kart)
+        const ortaklik = html.indexOf('data-swap-lcx-credit')
+        expect(ortaklik).toBeGreaterThan(html.indexOf('data-swap-min-received'))
+        expect(html).toContain(Number(swapData.expectedOutput).toFixed(4))
+    })
+
+    it('minimumReceived yoksa ya da bos dize / dize degilse satir YOK (kur satiri durur)', async () => {
+        for (const eksik of [undefined, null, '', 0, 5, {}]) {
+            const swapData = { ...LCX_VERISI }
+            if (eksik !== undefined) swapData.minimumReceived = eksik
+            const { html } = await cizSade({ swapData })
+            expect(html, String(eksik)).not.toContain('data-swap-min-received')
+            expect(html, String(eksik)).not.toContain(etiket())
+            expect(html, String(eksik)).toContain(esc(T('swap.exchangeRate')))
+        }
+        for (const swapData of [TAKAS_VERISI, { ...TAKAS_VERISI, routerType: { name: 'pancakeswap' } }]) {
+            const { html } = await cizSade({ swapData })
+            expect(html).not.toContain('data-swap-min-received')
+            expect(html).not.toContain(etiket())
+        }
+    })
+
+    // Son inceleme I-1: Uniswap/Pancake teklifinin minimumReceived'i teklif anindaki rotadandir, imzada rota yeniden aranir; o motorda satir
+    // YOKTUR. TON (tonQuote) ve ATS satis (saleQuote) degeri imzalanan en az ciktidir: satir cizilir.
+    it('satir yalniz imzalanan alt siniri gosteren motorlarda: Uniswap/Pancake teklifinde YOK, TON teklifinde VAR (ortaklik satiri yok)', async () => {
+        const { lcxQuote: _yok, ...lcxsiz } = TAKAS_VERISI
+        const pancake = await cizSade({ swapData: { ...lcxsiz, routerType: { name: 'pancakeswap' }, minimumReceived: '4.975124' }, outToken: USDC6 })
+        expect(pancake.html).not.toContain('data-swap-min-received')
+        expect(pancake.html).not.toContain(`<span>${etiket()}</span>`)
+        const ton = await cizSade({ swapData: { ...lcxsiz, routerType: { name: 'stonfi' }, tonQuote: { quoteId: 'q-1' }, minimumReceived: '4.975124' }, outToken: USDC6 })
+        expect(degerMetni(ton.html)).toBe('4.975124 USDC')
+        expect(ton.html).toContain(`<span>${etiket()}</span>`)
+        expect(ton.html).not.toContain('data-swap-lcx-credit')
+    })
+})
+
+// Basmadan ONCE uyari (LCX ekibinin yaniti, Q5): LCX build'i fiyat etkisi %15 ve uzerindeki teklifi reddeder; Takas ekrani %5 ustunde onay kutusu
+// ister ve kutuyu isaretleyen kullanici basista reddedilebilirdi. Etki kartinin icinde tek amber satir; dugme KILITLENMEZ (sayi bizim teklif
+// ayristirmamizdir, build karari LCX'indir). Iddialar yalniz `ciz` / `gorunum` (yorumsuz HTML) ciktisina kurulur: SSR sablon yorumlarini basar.
+describe('Swap.vue (SSR) -- LCX: basmadan once uyari (fiyat etkisi >= %15)', () => {
+    const cizEtki = (priceImpact, opts = {}) => ciz({ swapData: { ...LCX_VERISI, priceImpact }, ...opts })
+    const uyari = (html) => html.match(/<p\b[^>]*data-swap-lcx-impact-warn[^>]*>[\s\S]*?<\/p>/)?.[0] ?? null
+    const metin = (s) => s.replace(/<[^>]+>/g, '').trim()
+    const KART = () => esc(T('swap.priceImpactTitle'))
+
+    // [gosterilen etki, uyari satiri var mi, etki karti var mi (kart yalniz > %5'te)]
+    const SATIRLAR = [
+        ['15.00%', true, true], ['15%', true, true], ['43.00%', true, true],
+        ['14.99%', false, true], ['5.01%', false, true], ['0.10%', false, false], ['N/A%', false, false],
+    ]
+    for (const [priceImpact, uyariVar, kartVar] of SATIRLAR) {
+        it(`etki ${priceImpact}: uyari satiri ${uyariVar ? 'VAR' : 'YOK'}, etki karti ${kartVar ? 'var' : 'yok'}`, async () => {
+            const { html, state } = await cizEtki(priceImpact)
+            expect(state.lcxImpactAtBuildLimit).toBe(uyariVar)
+            expect(html.includes(KART())).toBe(kartVar)
+            if (!uyariVar) {
+                expect(uyari(html)).toBeNull()
+                expect(html).not.toContain('data-swap-lcx-impact-warn')
+                expect(html).not.toContain(esc(T('swap.lcx.impactTooHigh')))
+                return
+            }
+            expect(uyari(html)).not.toBeNull()
+            expect(metin(uyari(html))).toBe(T('swap.lcx.impactTooHigh'))
+            expect(html.match(/data-swap-lcx-impact-warn/g)).toHaveLength(1)
+            // Sira: baslik < govde < uyari < onay kutusu etiketi (uyari kartin ICINDE, onaydan ONCE).
+            const baslik = html.indexOf(KART())
+            const govde = html.indexOf(esc(T('swap.priceImpactBody')))
+            const satir = html.indexOf('data-swap-lcx-impact-warn')
+            const onay = html.indexOf(esc(T('swap.priceImpactAck')))
+            expect(baslik).toBeGreaterThanOrEqual(0)
+            expect(baslik).toBeLessThan(govde)
+            expect(govde).toBeLessThan(satir)
+            expect(satir).toBeLessThan(onay)
+        })
+    }
+
+    it('LCX OLMAYAN motor, etki %20: kart var, LCX uyarisi YOK (satir yalniz LCX tekliflerine ozel)', async () => {
+        const { html, state } = await ciz({ swapData: { ...TAKAS_VERISI, priceImpact: '20.00%', routerType: { name: 'pancakeswap' } } })
+        expect(html).toContain(KART())
+        expect(state.lcxImpactAtBuildLimit).toBe(false)
+        expect(html).not.toContain('data-swap-lcx-impact-warn')
+        expect(html).not.toContain(esc(T('swap.lcx.impactTooHigh')))
+    })
+
+    // Dugme KILITLENMEZ ve ek kilit yok: 15.00 ve 14.99 ayni sonucu verir (mevcut > %5 onay kapisi); uyari satiri engel degil.
+    for (const priceImpact of ['15.00%', '14.99%']) {
+        it(`etki ${priceImpact}: onaysiz isValid false ve SWAP gitmez; onaydan sonra isValid true ve swap() SWAP gonderir`, async () => {
+            const { state } = await cizEtki(priceImpact)
+            expect(state.priceImpactAcknowledged).toBe(false)
+            expect(state.isValid()).toBe(false)
+            await state.swap()
+            expect(swapSayisi()).toBe(0)
+            state.priceImpactAcknowledged = true
+            expect(state.isValid()).toBe(true)
+            await state.swap()
+            expect(swapSayisi()).toBe(1)
+            expect(gonderilenSwap().message.lcxQuote).toEqual(LCX_QUOTE)
+        })
+    }
+
+    it('tr: etki %15 -> tam diyakritikli Turkce uyari cumlesi', async () => {
+        const { html } = await cizEtki('15.00%', { locale: 'tr' })
+        expect(metin(uyari(html))).toBe('Bu tutar fiyatı çok fazla oynatır. Daha küçük bir tutar deneyin.')
     })
 })
 
@@ -954,6 +1717,50 @@ describe('Swap.vue (SSR) -- LCX: kaynak kilitleri', () => {
         const izleyici = kaynak.match(/watch\(\(\) => \[crypto\.swap\.inToken, crypto\.swap\.outToken, inTokenAmount\.value\], \(\) => \{([\s\S]*?)\n\}\)/)
         expect(izleyici).not.toBeNull()
         expect(izleyici[1]).toContain('lcxNotice.value = null')
+    })
+
+    // K32.4 / K32.5: bildirimin kalicilik duzenegi kaynakta: teklif yolu tek yardimciyla siler, geri kalan silmeler kosulsuz kalir,
+    // LCX_REFUSED SWAP yaniti LCX yolu olmasa da okunur (kapi reddinden ONCE).
+    it('K32: teklif yolu bildirimi clearQuoteNotice ile siler (3 yer); kosulsuz silenler ve LCX_REFUSED okumasi yerinde', () => {
+        const temiz = yorumsuz(kaynak).replace(/\r\n/g, '\n')
+        expect(temiz.match(/clearQuoteNotice\(\)/g)).toHaveLength(3)
+        // tek yer: clearQuoteNotice'in kendisi + kosulsuz bes yer (ag izleyicisi, hesap degisimi, ATS Al acici, token / miktar izleyicisi, yeni onay)
+        expect(temiz.match(/lcxNotice\.value = null\n/g)).toHaveLength(6)
+        const yardimci = temiz.match(/const clearQuoteNotice = \(\) => \{([\s\S]*?)\n\}/)
+        expect(yardimci).not.toBeNull()
+        expect(yardimci[1]).toContain("typeof n.scope === 'string' && n.scope === lcxScope()")
+        expect(temiz).toContain("(lcxPath || swapResp?.code === 'LCX_REFUSED') && await handleLcxSwapResponse(swapResp, lcxPressScope)")
+        expect(temiz).toContain("if (code !== 'LCX_REFUSED' && !LCX_SCREEN_CODES.has(code)) return false")
+        // LCX_SCREEN_CODES altidir (LCX_REFUSED ekran kodu listesine girmez)
+        expect(temiz.match(/const LCX_SCREEN_CODES = new Set\(\[([\s\S]*?)\]\)/)[1].match(/'[A-Z_]+'/g)).toHaveLength(6)
+    })
+
+    // K44: basis kapsami SWAP'a giden mesajin kendi alanlarindan, depo okunduktan ve mesaj kurulduktan SONRA kurulur; hesap / mod sayaci ise basis aninda alinir.
+    // Davranisi yukaridaki K44 testleri olcer; burasi yalniz sirayi ve kapsamin zorunlu parametre olusunu sabitler.
+    it('K44: basis kapsami mesajin alanlarindan, depo okumasindan ve mesajdan sonra kurulur; handleLcxSwapResponse kapsami zorunlu parametre alir', () => {
+        const temiz = yorumsuz(kaynak).replace(/\r\n/g, '\n')
+        const kapsam = 'const lcxPressScope = lcxScopeOf(lcxPressEpoch, message.chainId, message.inTokenAddress, message.outTokenAddress, message.amount)'
+        expect(temiz.split(kapsam)).toHaveLength(2)
+        expect(temiz.match(/const lcxPressEpoch = lcxScopeEpoch\n/g)).toHaveLength(1)
+        // Ayni mesaj bicimi getSwapData'da da kurulur: basis olan SONUNCUSUDUR.
+        const yer = (parca) => temiz.lastIndexOf(parca)
+        const depo = "await chrome.storage.local.get(['swap_slippage', 'active_account'])"
+        expect(yer('const lcxPressEpoch = lcxScopeEpoch')).toBeGreaterThan(-1)
+        expect(yer('const lcxPressEpoch = lcxScopeEpoch')).toBeLessThan(yer(depo))
+        expect(yer(depo)).toBeLessThan(yer('const message = { index:'))
+        expect(yer('const message = { index:')).toBeLessThan(yer(kapsam))
+        expect(yer(kapsam)).toBeLessThan(yer("await chrome.runtime.sendMessage({ type: 'SWAP', message })"))
+        expect(temiz).toContain('const handleLcxSwapResponse = async (resp, scope) => {')
+    })
+
+    // K38.3: bayragi YALNIZ onUnmounted yazar (govdesinin ilk satiri), startQuoteTimer ILK satirinda okur. SSR'da onUnmounted calismadigindan
+    // yazim davranisla olculemez: yeri buradan sabitlenir.
+    it('K38.3: onUnmounted swapUnmounted bayragini ilk satirinda yazar; startQuoteTimer ilk satirinda bayraga bakar', () => {
+        const temiz = yorumsuz(kaynak).replace(/\r\n/g, '\n')
+        expect(temiz.match(/onUnmounted\(\(\) => \{\n([^\n]*)\n/)[1].trim()).toBe('swapUnmounted = true')
+        expect(temiz.match(/const startQuoteTimer = \(\) => \{\n([^\n]*)\n/)[1].trim()).toBe('if (swapUnmounted) return')
+        // let bildirimi + onUnmounted yazimi; baska hicbir yer yazmaz
+        expect(temiz.match(/swapUnmounted = /g)).toHaveLength(2)
     })
 
     it('yenileme araligi 10000 ms (kota tasarrufu istemci onbellegiyle, aralik DEGISMEDI)', () => {

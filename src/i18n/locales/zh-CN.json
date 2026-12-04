@@ -1552,7 +1552,10 @@
       "UNREF_PRICE_OFF": "资金池价格与市场价格目前不一致。请尝试较小的金额，或稍后再试。",
       "UNREF_COST": "这笔交易的总成本过高。请尝试较小的金额。",
       "UNREF_BUY_PAUSED": "这只股票的买入目前已暂停。卖出仍可正常使用。",
-      "UNREF_ACK": "请先阅读并确认该提示。"
+      "UNREF_ACK": "请先阅读并确认该提示。",
+      "OFF_REFERENCE": "这只股票当前的交易价格明显低于其参考价格，因此交易已停止。",
+      "PRICING_UNRELIABLE": "当前无法信任这只股票的价格。请几分钟后重试。",
+      "PREPARE_REFUSED": "无法准备这笔交易。没有发送任何内容。请重试或更改金额。"
     }
   },
   "atsSale": {
@@ -1609,14 +1612,21 @@
     "unsupportedChainDesc": "此网络上无法使用兑换功能。请切换到受支持的网络后继续。",
     "quoteFailed": "无法获取报价",
     "quoteFailedDesc": "报价请求失败。请检查网络连接后重试。",
-    "poweredByLcx": "由 LCX DEX 提供支持",
+    "poweredByLcx": "由 LCX Liberty DEX 提供支持",
     "lcx": {
       "belowTolerance": "该兑换当前偏离公允价格较多。请尝试较小的金额。",
-      "offPeg": "你将收到的币种当前明显偏离 1 美元，兑换已停止。",
+      "offPeg": "你将收到的币种当前的交易价格明显偏离它应当维持的价值，因此兑换已停止。",
       "insufficientLiquidity": "该金额的流动性不足。你最多可以尝试 {max}。",
       "noReferenceRate": "当前没有可靠的汇率。请稍后重试。",
       "excluded": "该币种当前无法兑换。",
       "useStocks": "这是股票代币。你可以在股票标签页中买卖。",
+      "impactTooHigh": "这个金额会使价格波动过大。请尝试较小的金额。",
+      "tooLargeForBlock": "这笔兑换过大，无法作为一笔交易执行。请尝试较小的金额。",
+      "transferRestricted": "该代币每次转账都会抽取一部分，或者会阻止转账，因此无法在此兑换。",
+      "pricingUnreliable": "当前无法信任该交易对的价格。请几分钟后重试。",
+      "notAStablecoin": "这两种币种当前无法按稳定币兑换。请稍后重试。",
+      "offReference": "该代币当前的交易价格明显低于它应当跟踪的价格，因此兑换已停止。",
+      "refused": "兑换服务无法准备这笔兑换。没有发送任何内容。请重试或更改金额。",
       "unavailable": "兑换服务当前无响应。请稍后重试。",
       "requoted": "价格已变化，已显示新的报价。请再次确认。",
       "txMismatch": "准备好的交易与报价不符，出于安全考虑未发送。"
@@ -2188,7 +2198,7 @@
     "sub": {
       "bstocks": "Binance · {network} · 资金池兑换",
       "xstocks": "Backed · {network} · 订单制",
-      "lcx": "通过 LCX 提供的代币化股票"
+      "lcx": "通过 LCX Liberty DEX 提供的代币化股票"
     },
     "diffLink": "有什么区别？",
     "diff": {

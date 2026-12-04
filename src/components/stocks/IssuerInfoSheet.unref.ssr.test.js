@@ -62,7 +62,7 @@ describe('IssuerInfoSheet.vue -- lcxUnref: referanssiz ihraccinin hucreleri (Gor
         expect(ondo).not.toContain(OLD_CLOSED_EN)
         // ag hucresi ve kart alt metni degismez
         expect(ondo).toContain('Only BNB Smart Chain')
-        expect(ondo).toContain('Tokenized stock via LCX')
+        expect(ondo).toContain('Tokenized stock via LCX Liberty DEX')
         // bStocks sutunu LCX metni tasimaz
         expect(card(out, 'bstocks')).not.toContain(NEW_HOW_EN)
         expect(card(out, 'bstocks')).toContain('Open 24/7')

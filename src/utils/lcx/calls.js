@@ -9,6 +9,15 @@
 //
 // ONAY KURALI (Global Constraints): yalniz TAM TUTAR. MaxUint256 hicbir zaman uretilmez. Izin `>0 && <amountIn` ise
 // once `approve(target, 0)` (USDT gibi sifirlanmadan degistirilemeyen tokenler).
+//
+// DONGU KIRICI (createMismatchBreaker, mismatchKey): LCX build'i teklifin ISTENEN kaymasindan baska bir kaymayla cagrilirsa 400 slippage_mismatch verir
+// (fetchLcxQuote oturtma dongusu bunu olmaz kilar). Yine de olursa ilk olay "fiyat degisti" (LCX_REQUOTE, yeni teklif) olur; AYNI takas icin 60 sn icinde
+// ikincisi genel ret olur (background.js prepareLcxSwap): sistematik bir kural degisikligi sonsuz "fiyat degisti" dongusu ve kota yakimi uretmez.
+//
+// GAZ TANIMLAYICISI: buildLcxCalls swap cagrisina (yalniz ona, onay cagrilarina asla) istege bagli `lcxGas` tanimlayicisini ekler
+// (gas.js sozlesmesi: gonderimde { fallback, maxTotal, hint?, maker? }, onizlemede { standIn, learnedTotal? }; BigInt tasir, JSON'a
+// girmez; kopyasi standIn ya da fallback anahtarlarindan TAM BIRINI tasimalidir, yoksa TypeError). Tanimlayici yoksa cikti bayt bayt eskisi gibidir. plainCalls tanimlayicisiz { to, value, data } kopyalari uretir: duz EOA
+// (ethers/viem) ve gazsiz yol tanimlayiciyi hic gormemeli; ATS yolu ise onu OLDUGU GIBI tasir (atsPaymaster.estimateBatchCallGas okur).
 
 import { Interface, getAddress } from 'ethers'
 import { LCX_NATIVE, LcxTxMismatchError } from './routerGuard.js'
@@ -35,8 +44,44 @@ const CODE_SET = new Set([...LCX_EXEC_CODES, ...LCX_SHARED_CODES, ...LCX_STOCK_C
 // LCX `store_unavailable`'i 503 ile belgeler (F7) ve sunucumuz 5xx'i 503 lcx_unavailable'a cevirir, yani belgelenen yolda bu kod
 // LcxUnavailableError (LCX_UNAVAILABLE) olarak gelir; `stale` ise belgede bir hata kodu degil (teklifteki boolean alan, F6).
 // Ama lcxController.interpret 400/409/410/422'de LCX'in HER `code`unu red olarak gecirir, yani bu iki kodun red olarak gelmesi
-// sunucu tarafinda dislanmaz; gelirlerse yeni teklif istemek (imza yok) dogru tepkidir.
-const REQUOTE_REFUSALS = new Set(['QUOTE_EXPIRED', 'price_moved', 'stale', 'store_unavailable'])
+// sunucu tarafinda dislanmaz; gelirlerse yeni teklif istemek (imza yok) dogru tepkidir. `slippage_mismatch` (build'in kaymasi teklifin
+// istenen kaymasindan farkli) da yeni teklifle cozulur; ama tekrarlanirsa dongu kirici devreye girer (asagida).
+const REQUOTE_REFUSALS = new Set(['QUOTE_EXPIRED', 'price_moved', 'stale', 'store_unavailable', 'slippage_mismatch'])
+
+// Dongu kirici: AYNI takas (anahtar) icin TTL icinde IKINCI slippage_mismatch "fiyat degisti" yerine genel ret olur. Pencere KAYAR: her olay
+// zaman damgasini tazeler; "ikinci" <=> simdi - onceki < TTL (59.999 ms evet, 60.000 ms hayir). En yeni girdi sona gider; MAX asilinca en eskisi atilir.
+export const MISMATCH_BREAKER_TTL_MS = 60_000
+export const MISMATCH_BREAKER_MAX = 16
+
+/** Takas anahtari: zincir|tokenIn|tokenOut|tutar (adresler kucuk harf; amountIn bigint ya da dize). */
+export const mismatchKey = ({ chainId, tokenIn, tokenOut, amountIn }) =>
+    [chainId, String(tokenIn).toLowerCase(), String(tokenOut).toLowerCase(), String(amountIn)].join('|')
+
+/**
+ * @param {{ ttlMs?: number, max?: number }} [opts]
+ * @returns {{ repeated: (key: string, nowMs: number) => boolean, clear: () => void, readonly size: number }}
+ *   repeated: true <=> bu anahtar ttlMs icinde ZATEN bir kez gorulmustu; her cagri zaman damgasini yeniler. nowMs sonlu bir sayi degilse true (kapali-basarisiz), durum degismez.
+ */
+export function createMismatchBreaker({ ttlMs = MISMATCH_BREAKER_TTL_MS, max = MISMATCH_BREAKER_MAX } = {}) {
+    const seen = new Map()
+    return {
+        repeated(key, nowMs) {
+            // Saat sonlu degilse (NaN, Infinity, sayi olmayan) KAPALI-BASARISIZ: "tekrar" sayilir (genel ret) ve durum BOZULMAZ (NaN damgasi sonraki olayi kor birakirdi).
+            if (!Number.isFinite(nowMs)) return true
+            const prev = seen.get(key)
+            seen.delete(key)
+            seen.set(key, nowMs)
+            while (seen.size > max) seen.delete(seen.keys().next().value)
+            return prev !== undefined && nowMs - prev < ttlMs
+        },
+        clear() {
+            seen.clear()
+        },
+        get size() {
+            return seen.size
+        },
+    }
+}
 
 export class LcxExecError extends Error {
     /**
@@ -165,17 +210,28 @@ const ERC20 = new Interface([
  *   izin == 0               -> [approve(target, amountIn), takas]
  *   0 < izin < amountIn     -> [approve(target, 0), approve(target, amountIn), takas]
  * Izin ZINCIRDEN okunur (provider.call ile allowance(owner, target)); okunamazsa firlatir, cagri uretilmez.
+ * `lcxGas` (istege bagli, null = yok): takas cagrisina KOPYASI eklenir (native girdideki erken donus dahil); onay cagrilarina eklenmez.
+ * Nesne degilse ya da kopyasi standIn / fallback anahtarlarindan TAM BIRINI tasimiyorsa ({}, Map, Date, miras alinan anahtar, ikisi
+ * birden) TypeError. Anahtar yalniz soylenecek bir sey varsa verilir, boylece tanimlayicisiz cikti eski bicimdedir.
  * @param {{ provider: { call: Function }, owner: string, tokenIn: string, amountIn: bigint, target: string,
- *   tx: { to: string, data: string, value: string|bigint } }} p  tokenIn LCX bicimi (native = sifir adres)
- * @returns {Promise<Array<{ to: string, value: bigint, data: string }>>}
+ *   tx: { to: string, data: string, value: string|bigint }, lcxGas?: object|null }} p  tokenIn LCX bicimi (native = sifir adres)
+ * @returns {Promise<Array<{ to: string, value: bigint, data: string, lcxGas?: object }>>}
  */
-export async function buildLcxCalls({ provider, owner, tokenIn, amountIn, target, tx }) {
+export async function buildLcxCalls({ provider, owner, tokenIn, amountIn, target, tx, lcxGas = null }) {
     if (typeof amountIn !== 'bigint' || amountIn <= 0n) throw new TypeError('buildLcxCalls: amountIn pozitif bigint olmali')
     const value = tx?.value
     if (typeof value !== 'bigint' && !(typeof value === 'string' && VALUE_RE.test(value))) {
         throw new TypeError('buildLcxCalls: tx.value gecersiz')
     }
-    const swapCall = { to: tx.to, value: BigInt(value), data: tx.data }
+    // Yazilacak KOPYA bir sey anlatmali: onizleme { standIn, ... } ya da gonderim { fallback, ... }; ikisi birden ya da hicbiri degil.
+    let descriptor = null
+    if (lcxGas !== null && lcxGas !== undefined) {
+        if (!isObject(lcxGas)) throw new TypeError('buildLcxCalls: lcxGas nesne olmali')
+        descriptor = { ...lcxGas }
+        const owns = (key) => Object.prototype.hasOwnProperty.call(descriptor, key)
+        if (owns('standIn') === owns('fallback')) throw new TypeError('buildLcxCalls: lcxGas standIn ya da fallback tasimali (ikisi birden degil)')
+    }
+    const swapCall = { to: tx.to, value: BigInt(value), data: tx.data, ...(descriptor ? { lcxGas: descriptor } : {}) }
 
     const token = getAddress(tokenIn)
     if (token === LCX_NATIVE) return [swapCall]
@@ -187,4 +243,14 @@ export async function buildLcxCalls({ provider, owner, tokenIn, amountIn, target
 
     const approve = (amount) => ({ to: token, value: 0n, data: ERC20.encodeFunctionData('approve', [spender, amount]) })
     return allowance === 0n ? [approve(amountIn), swapCall] : [approve(0n), approve(amountIn), swapCall]
+}
+
+/**
+ * Tanimlayicisiz { to, value, data } kopyalari: duz EOA (ethers/viem) ve gazsiz yol (executeSponsored) icin. Girdiyi DEGISTIRMEZ,
+ * her cagri icin yeni nesne dondurur. ATS yolunda UYGULANMAZ (orada tanimlayici estimateBatchCallGas'a OLDUGU GIBI gider).
+ * @param {Array<{ to: string, value: bigint, data: string }>} calls
+ * @returns {Array<{ to: string, value: bigint, data: string }>}
+ */
+export function plainCalls(calls) {
+    return calls.map((c) => ({ to: c.to, value: c.value, data: c.data }))
 }

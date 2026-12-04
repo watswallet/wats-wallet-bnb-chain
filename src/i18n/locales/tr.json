@@ -1552,7 +1552,10 @@
       "UNREF_PRICE_OFF": "Havuz fiyatı ile piyasa fiyatı şu an uyuşmuyor. Daha küçük bir tutar deneyin ya da daha sonra tekrar deneyin.",
       "UNREF_COST": "Bu işlemin toplam maliyeti çok yüksek. Daha küçük bir tutar deneyin.",
       "UNREF_BUY_PAUSED": "Bu hissenin alımı şu an durduruldu. Satış çalışıyor.",
-      "UNREF_ACK": "Önce uyarıyı okuyup onaylayın."
+      "UNREF_ACK": "Önce uyarıyı okuyup onaylayın.",
+      "OFF_REFERENCE": "Bu hisse şu an referans fiyatının belirgin şekilde altında işlem görüyor, bu yüzden işlem durduruldu.",
+      "PRICING_UNRELIABLE": "Bu hissenin fiyatına şu an güvenilemiyor. Birkaç dakika sonra tekrar deneyin.",
+      "PREPARE_REFUSED": "İşlem hazırlanamadı. Hiçbir şey gönderilmedi. Tekrar deneyin ya da tutarı değiştirin."
     }
   },
   "atsSale": {
@@ -1609,14 +1612,21 @@
     "unsupportedChainDesc": "Bu ağda takas yapılamıyor. Devam etmek için desteklenen bir ağa geçin.",
     "quoteFailed": "Teklif alınamadı",
     "quoteFailedDesc": "Teklif isteği başarısız oldu. Bağlantınızı kontrol edip tekrar deneyin.",
-    "poweredByLcx": "LCX DEX ile",
+    "poweredByLcx": "LCX Liberty DEX ile",
     "lcx": {
       "belowTolerance": "Bu çevrim şu an adil fiyattan uzak. Daha küçük bir tutar deneyin.",
-      "offPeg": "Alacağınız coin şu an 1 dolardan belirgin şekilde sapmış; çevrim durduruldu.",
+      "offPeg": "Alacağınız coin şu an tutması gereken değerden belirgin şekilde uzakta işlem görüyor, bu yüzden çevrim durduruldu.",
       "insufficientLiquidity": "Bu tutar için yeterli likidite yok. En fazla {max} deneyebilirsiniz.",
       "noReferenceRate": "Şu an güvenilir bir kur yok. Biraz sonra tekrar deneyin.",
       "excluded": "Bu coin şu an çevrilemiyor.",
       "useStocks": "Bu bir hisse tokeni. Hisseler sekmesinden alıp satabilirsiniz.",
+      "impactTooHigh": "Bu tutar fiyatı çok fazla oynatır. Daha küçük bir tutar deneyin.",
+      "tooLargeForBlock": "Bu çevrim tek işlem olarak çalıştırılamayacak kadar büyük. Daha küçük bir tutar deneyin.",
+      "transferRestricted": "Bu token her transferden pay alıyor ya da transferi engelliyor, bu yüzden burada çevrilemez.",
+      "pricingUnreliable": "Bu çiftin fiyatına şu an güvenilemiyor. Birkaç dakika sonra tekrar deneyin.",
+      "notAStablecoin": "Bu iki coin şu an stabil coin olarak çevrilemiyor. Biraz sonra tekrar deneyin.",
+      "offReference": "Bu token şu an takip etmesi gereken fiyatın belirgin şekilde altında işlem görüyor, bu yüzden çevrim durduruldu.",
+      "refused": "Takas hizmeti bu çevrimi hazırlayamadı. Hiçbir şey gönderilmedi. Tekrar deneyin ya da tutarı değiştirin.",
       "unavailable": "Takas servisi şu an yanıt vermiyor. Biraz sonra tekrar deneyin.",
       "requoted": "Fiyat değişti, yeni teklif gösterildi. Lütfen tekrar onaylayın.",
       "txMismatch": "Hazırlanan işlem teklifle uyuşmadı; güvenlik için gönderilmedi."
@@ -2188,7 +2198,7 @@
     "sub": {
       "bstocks": "Binance · {network} · havuzdan takas",
       "xstocks": "Backed · {network} · emirle alım",
-      "lcx": "LCX üzerinden tokenize hisse"
+      "lcx": "LCX Liberty DEX üzerinden tokenize hisse"
     },
     "diffLink": "Fark ne?",
     "diff": {

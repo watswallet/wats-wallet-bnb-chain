@@ -203,6 +203,10 @@
                             <span>{{ $t('swap.exchangeRate') }}</span>
                             <span class="text-slate-700 dark:text-zinc-200 font-mono transition-colors duration-300">1 {{ crypto.swap.inToken.symbol.toUpperCase() }} ≈ {{ swapData.exchangeRate }} {{ crypto.swap.outToken.symbol.toUpperCase() }}</span>
                         </div>
+                        <div v-if="minReceivedShown" class="flex justify-between items-center text-xs text-slate-500 dark:text-zinc-400">
+                            <span>{{ $t('stockTrade.confirm.minReceive') }}</span>
+                            <span data-swap-min-received class="text-slate-700 dark:text-zinc-200 font-mono transition-colors duration-300">{{ swapData.minimumReceived }} {{ crypto.swap.outToken.symbol.toUpperCase() }}</span>
+                        </div>
                         <p v-if="lcxCreditShown" data-swap-lcx-credit class="flex items-center gap-1 text-[11px] text-slate-500 dark:text-zinc-400 transition-colors duration-300"><img src="/images/partners/lcx-dex-mark.svg" alt="" aria-hidden="true" draggable="false" class="w-3.5 h-3.5 shrink-0"><span>{{ $t('swap.poweredByLcx') }}</span></p>
                         <!-- ATS SATISI (spec §6.3): fiyat, kaynak, komisyon ve ag ucreti. Odenecek tutar ve
                              alinacak ATS zaten yukaridaki iki kutuda. Fiyat okunamazsa satiri CIZILMEZ. -->
@@ -656,6 +660,7 @@
                 <div v-if="priceImpactHigh" class="mb-3 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3">
                     <p class="text-[11px] font-bold text-amber-700 dark:text-amber-400">{{ $t('swap.priceImpactTitle') }}</p>
                     <p class="mt-1 text-[10px] text-amber-700/80 dark:text-amber-400/80 leading-relaxed">{{ $t('swap.priceImpactBody') }}</p>
+                    <p v-if="lcxImpactAtBuildLimit" data-swap-lcx-impact-warn class="mt-2 text-[11px] font-bold text-amber-700 dark:text-amber-400">{{ $t('swap.lcx.impactTooHigh') }}</p>
                     <label class="mt-2 flex items-center gap-2 cursor-pointer">
                         <input type="checkbox" v-model="priceImpactAcknowledged" class="accent-amber-600" />
                         <span class="text-[11px] font-bold text-amber-800 dark:text-amber-300">{{ $t('swap.priceImpactAck') }}</span>
@@ -773,7 +778,7 @@ import { swapBlockReason } from '../utils/swapGuard'
 import { resolveTxError } from '../utils/txErrors'
 // Motorun hata metinleri buraya chrome.runtime uzerinden yalniz STRING olarak gelir;
 // sabitler swapRoutes.js'te (saf katman) durur ki iki taraf ayni metni tekrar yazmasin.
-import { LIQUIDITY_GATE_ERROR, NO_ROUTE_ERROR, parsePriceImpactPercent, MAX_PRICE_IMPACT_PERCENT } from '../utils/swapRoutes'
+import { LIQUIDITY_GATE_ERROR, NO_ROUTE_ERROR, parsePriceImpactPercent, MAX_PRICE_IMPACT_PERCENT, LCX_BUILD_IMPACT_LIMIT_PERCENT } from '../utils/swapRoutes'
 import TokenAvatar from './TokenAvatar.vue'
 // ATS SATIS YOLU (spec docs/superpowers/specs/2026-10-04-ats-satin-alma-design.md §6.3).
 import { isAtsSaleRoute, isAtsSaleHint, salePayTokenFor } from '../utils/atsSaleRoute'
@@ -853,13 +858,17 @@ const quoteError = ref(null)
 // tasir, bkz. swap() ve refreshAtsOpFee) ve red (`code: 'LCX_REFUSED'`, `lcxCode`, `lcxDetails`).
 //   quoteError === 'lcx'  : LCX reddetti ve red kodunun kendi cumlesi var; `lcxRefusal` = { code, max }. `max` YALNIZ
 //                           insufficient_liquidity'de, `fillsUpTo`tan bicimlenmis metin (aksi halde null).
-//   lcxNotice             : onaydan sonraki sonuc { key, tone: 'requote' | 'error' }; key bir i18n anahtaridir. Token / miktar
-//                           degisince, yeni onay denemesinde ve ag / hesap degisince silinir.
-// Red kodu -> cumle. Tabloda olmayan kod 'unknown' (mevcut "teklif alinamadi") kartina duser: sebep UYDURULMAZ.
-// off_reference / no_reference_price (hisse teklifinin kardesi kodlari) ayni cumleleri paylasir.
+//   lcxNotice             : onaydan sonraki sonuc { key, tone: 'requote' | 'error', scope? }; key bir i18n anahtaridir. Token / miktar
+//                           degisince, yeni onay denemesinde ve ag / hesap degisince silinir. `scope` yalniz BUILD reddinde vardir ve onu teklif
+//                           yolunun silmesinden korur (lcxScope / clearQuoteNotice).
+//   build reddi           : onaydan sonra SWAP yaniti `LCX_UNAVAILABLE` + dize `lcxCode` ya da `LCX_REFUSED` (imzadan ONCE verilen ret): cumleyi
+//                           lcxBuildRefusalKey secer ve lcxNotice'a yazar; ekranda KALIR (K32.4). Teklif ve build yolu AYNI tabloyu (LCX_REFUSAL_KEYS) okur.
+// Red kodu -> cumle. Tabloda olmayan kod teklif yolunda 'unknown' (mevcut "teklif alinamadi") kartina duser: sebep UYDURULMAZ.
+// AYNI tablo iki yolda okunur: teklif reddi (quoteError 'lcx') ve build reddi (handleLcxSwapResponse, lcxBuildRefusalKey). off_reference artik
+// KENDI cumlesini tasir (belowTolerance ile paylasmaz); no_reference_price hisse teklifinin kardesi kodu olarak noReferenceRate'i paylasir.
 const LCX_REFUSAL_KEYS = {
     below_tolerance: 'swap.lcx.belowTolerance',
-    off_reference: 'swap.lcx.belowTolerance',
+    off_reference: 'swap.lcx.offReference',
     off_peg: 'swap.lcx.offPeg',
     insufficient_liquidity: 'swap.lcx.insufficientLiquidity',
     no_reference_rate: 'swap.lcx.noReferenceRate',
@@ -867,13 +876,52 @@ const LCX_REFUSAL_KEYS = {
     excluded_coin: 'swap.lcx.excluded',
     excluded: 'swap.lcx.excluded',
     use_rwa: 'swap.lcx.useStocks',
+    impact_too_high: 'swap.lcx.impactTooHigh',
+    too_large_for_block: 'swap.lcx.tooLargeForBlock',
+    transfer_tax: 'swap.lcx.transferRestricted',
+    transfer_blocked: 'swap.lcx.transferRestricted',
+    pricing_unreliable: 'swap.lcx.pricingUnreliable',
+    not_a_stablecoin: 'swap.lcx.notAStablecoin',
+}
+// BUILD reddi cumlesi (SWAP yaniti: code LCX_UNAVAILABLE + lcxCode, bkz. utils/lcx/calls.js lcxErrorBody). Karar:
+//   lcxCode dize degil / yok  -> swap.lcx.unavailable (hizmet yok, kapi kapali, gizli hesap ...: sebep LCX reddi degil)
+//   tabloda VAR               -> tablodaki cumle; insufficient_liquidity HARIC ({max} cumlesi build'de deger tasimaz)
+//   baska her dize            -> swap.lcx.refused ("hazirlanamadi, hicbir sey gonderilmedi"; sebep uydurulmaz)
+// Yalniz tablonun KENDI anahtarlari sayilir (constructor, __proto__ gibi Object.prototype uyeleri tablo girdisi degildir).
+const lcxBuildRefusalKey = (lcxCode) => {
+    if (typeof lcxCode !== 'string') return 'swap.lcx.unavailable'
+    const renderable = Object.prototype.hasOwnProperty.call(LCX_REFUSAL_KEYS, lcxCode) && lcxCode !== 'insufficient_liquidity'
+    return renderable ? LCX_REFUSAL_KEYS[lcxCode] : 'swap.lcx.refused'
 }
 const lcxRefusal = ref(null)
 const lcxNotice = ref(null)
+// BUILD reddi bildirimi KALICIDIR (K32.4): { key, tone: 'error', scope }. `scope` reddin ait oldugu hesap / mod sayaci + ag + giris tokeni + cikis tokeni + miktardir
+// (lcxScope). Teklif yolu (saglikli yenileme, teklif hatasi, yakalanan hata) bildirimi clearQuoteNotice ile siler ve ayni scope'taki
+// build reddini KORUR; scope'u olmayan her bildirim ("fiyat degisti", hizmet yok, adres uyusmazligi, bakiye ...) bugunku gibi silinir.
+// Cift ya da miktar degisince (token / miktar izleyicisi), ag ya da hesap degisince ve yeni onay denemesinde bildirim KOSULSUZ silinir.
+// Hesap / gizli mod degisimi (onQuoteScopeChange) cifti ve miktari degistirmez: sayac kapsamin parcasidir, eski hesabin gec gelen reddi yeni hesaba yazilmaz.
+// K44: SWAP yanitinin HER bildirimi (kalici build reddi, kisa omurlu hata, "fiyat degisti") yalniz basis kapsami hala gecerliyse yazilir (handleLcxSwapResponse).
+// Basis kapsami swap() icinde, mesaj kurulduktan SONRA ve mesajin kendi alanlarindan kurulur: depo okumasi sirasinda cift / miktar degistiyse reddedilen islem
+// ekrandaki islemdir; degisip geri dondugunde ekrandaki islem DEGILDIR. Hesap / mod sayaci ise basis anindadir.
+let lcxScopeEpoch = 0
+// K44: ayni bicim iki yerde kurulur: simdiki ekrandan (lcxScope) ve SWAP'a giden mesajin kendi alanlarindan (swap() icindeki basis kapsami).
+const lcxScopeOf = (epoch, chainId, inAddress, outAddress, amount) => [epoch, chainId, inAddress, outAddress, amount].join('|')
+const lcxScope = () => lcxScopeOf(lcxScopeEpoch, network.currentNetwork?.chainId, crypto.swap.inToken?.address, crypto.swap.outToken?.address, inTokenAmount.value)
+const clearQuoteNotice = () => {
+    const n = lcxNotice.value
+    if (n && typeof n.scope === 'string' && n.scope === lcxScope()) return
+    lcxNotice.value = null
+}
 // Ortaklik satiri (Gorev L1): GOSTERILEN teklif LCX'inse (motor lcx VE lcxQuote var), teklif yuklenmiyorken ve teklif hatasi yokken tek,
 // sade bir metin satiri (swap.poweredByLcx). Yalniz ekrandaki durumu okur; hicbir istek atmaz.
 const lcxCreditShown = computed(() => !swapLoading.value && !quoteError.value
     && swapData.value?.routerType?.name === 'lcx' && Boolean(swapData.value.lcxQuote))
+// "Minimum received" satiri (T28, K57): yalniz gosterilen degerin IMZALANAN en az cikti oldugu motorlarda (LCX lcxQuote, TON tonQuote,
+// ATS satis saleQuote) ve swapData.minimumReceived bos olmayan bir dizeyse cizilir. Uniswap/Pancake teklifinin minimumReceived'i teklif
+// anindaki rotadandir; imzada rota yeniden aranip amountOutMin yeniden hesaplandigi icin o motorda satir YOKTUR (son inceleme I-1).
+// Deger OLDUGU GIBI yazilir (mapper onu imzalanan en az ciktidan, cikti tokeninin ondaligiyla KIRPARAK bicimler); yuvarlama ya da toFixed yoktur.
+const minReceivedShown = computed(() => Boolean(swapData.value?.lcxQuote || swapData.value?.tonQuote || swapData.value?.saleQuote)
+    && typeof swapData.value?.minimumReceived === 'string' && swapData.value.minimumReceived.trim() !== '')
 
 // `lcxDetails` GUVENILMEZ sunucu verisidir: yalniz `fillsUpTo` okunur, ham birim (rakam dizgesi ya da tam sayi) olmali ve
 // girdi tokeninin ondaligiyla bicimlenir. Gecersiz / sifir / bicimlenemeyen deger null: cagiran "en fazla {max}" demez.
@@ -991,6 +1039,14 @@ const priceImpactHigh = computed(() => {
     if (isTonNetwork.value) return swapData.value?.depthGateWarning === true
     const measured = parsePriceImpactPercent(swapData.value?.priceImpact)
     return measured !== null && measured > MAX_PRICE_IMPACT_PERCENT
+})
+
+// LCX build'i fiyat etkisi >= %15 olan teklifi reddeder (LCX_BUILD_IMPACT_LIMIT_PERCENT). Basmadan ONCE tek amber uyari satiri icin; yalniz UYARI:
+// dugme kilitlenmez (sayi bizim teklif ayristirmamizdir, build karari LCX'indir). 'N/A%' (olculemedi) uyari sayilmaz.
+const lcxImpactAtBuildLimit = computed(() => {
+    if (swapData.value?.routerType?.name !== 'lcx') return false
+    const measured = parsePriceImpactPercent(swapData.value.priceImpact)
+    return measured !== null && measured >= LCX_BUILD_IMPACT_LIMIT_PERCENT
 })
 
 // Teklifte fiyat etkisi OLCULEMEDI mi ('N/A%', TON'da 'NaN%')? Uyari satirinin
@@ -1858,8 +1914,8 @@ const getSwapData = async () => {
                 return
             }
             swapData.value = null
-            // Teklif hatasi cizilecek: eski "fiyat degisti" / hata bildirimi onun ustunde KALMAZ.
-            lcxNotice.value = null
+            // Teklif hatasi cizilecek: eski "fiyat degisti" / hata bildirimi onun ustunde KALMAZ (ayni cift ve miktardaki KALICI build reddi kalir).
+            clearQuoteNotice()
             // LCX REDDI: kod KENDI cumlesini cizer ve BASKA MOTORA DUSULMEZ (arka plan zaten dusmedi). `lcxDetails` guvenilmez
             // veridir: yalniz fillsUpTo okunur (lcxMaxText). Gecersiz fillsUpTo'da "en fazla {max}" yazilmaz, mevcut "miktar cok
             // buyuk" karti cizilir. Tabloda olmayan kod "teklif alinamadi" olur.
@@ -1900,8 +1956,8 @@ const getSwapData = async () => {
         // Yeni teklif -> onceki onay DUSER (yukaridaki gerekce).
         priceImpactAcknowledged.value = false
         // Saglikli yenileme: onay sonrasi bildirim (hata ya da "fiyat degisti") eski teklife aitti, yenisinin ustunde KALMAZ.
-        // Yeniden teklif akisi (handleLcxSwapResponse) "fiyat degisti"yi bu cagridan SONRA yazar.
-        lcxNotice.value = null
+        // Yeniden teklif akisi (handleLcxSwapResponse) "fiyat degisti"yi bu cagridan SONRA yazar. Ayni cift ve miktardaki KALICI build reddi kalir.
+        clearQuoteNotice()
 
         // Satis yolunda gazi sponsor oder: native gaz kontrolu ve fee-token kesfi KOSMAZ (spec §6.3).
         // Kossaydi BNB'si olmayan alici "Yetersiz Bakiye (Gas)" ile kilitlenirdi.
@@ -2094,7 +2150,7 @@ const getSwapData = async () => {
         // sorun oldugunu saniyordu. Sebep bilinmiyor -> 'unknown' karti.
         console.error('Swap hatası:', error)
         swapData.value = null
-        lcxNotice.value = null
+        clearQuoteNotice()
         quoteError.value = 'unknown'
     } finally {
         // Stale bir cagrinin finally'si NEWER (halen suren) sorgunun spinner'ini
@@ -2220,6 +2276,7 @@ useFlowScreenGuard(FLOW.SWAP)
 // sorgu baslamadigi icin swapLoading de burada kapatilir).
 const onQuoteScopeChange = async () => {
     quoteFetchId++
+    lcxScopeEpoch++
     // Mod/hesap degisti ve ekran artik satin alma kipinde: cift yeniden kurulur ya da (kip calisamiyorsa) ana sayfa.
     if (saleOnlyMode.value) {
         if (!saleOnlyAllowed()) { pageStore().currentPage = 'home'; return }
@@ -2338,7 +2395,12 @@ const openAtsPurchaseFromSwap = async () => {
 // periyodunda takilirdi. Iki govde ayni (gizliyken erken cikis + iki tazeleme). Takas govdesi
 // ILK ve 10000 sabitiyle durur: components/pollingVisibility.test.js onu boyle kilitliyor.
 let swapIntervalSale = null
+// K38.3: bilesen kaldirildiktan SONRA teklif zamanlayicisi YENIDEN kurulmaz. SWAP yaniti ekran kapandiktan sonra donebilir; handleLcxSwapResponse,
+// rejectedByStockGate ve satis yolu startQuoteTimer'i cagirir ve aralik kaldirilmis bilesende popup kapanana dek her turda getSwapData'yi calistirirdi
+// (onUnmounted secili tokenlari null'a ceker: her tur 'Swap hatasi' yazar). Bayragi yalniz onUnmounted yazar, yalniz startQuoteTimer okur.
+let swapUnmounted = false
 const startQuoteTimer = () => {
+    if (swapUnmounted) return
     const satisYolu = saleRoute.value
     if (swapInterval && swapIntervalSale === satisYolu) return
     if (swapInterval) clearInterval(swapInterval)
@@ -2439,6 +2501,7 @@ watch(() => crypto.swap.inToken, async() => {
 })
 
 onUnmounted(() => {
+    swapUnmounted = true
     if(swapInterval) clearInterval(swapInterval)
     if(onVisible && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     // R18: bekleyen debounce, bilesen kaldirildiktan SONRA ates alip yikilmis bir
@@ -2474,32 +2537,48 @@ const LCX_SCREEN_CODES = new Set([
 // Donus: true = ekranda kalindi, false = bugunku yol (ana sayfa). Ana sayfaya gidenler: basari, sonuc belirsiz (unverified,
 // islem karti orada), yanit yok / hata alani yok, ve LCX DISI her ret (asagida).
 //   LCX_REQUOTE / LCX_QUOTE_MISMATCH : "fiyat degisti": eski teklif atilir, YENI teklif istenir ve not gosterilir.
-//   LCX_TX_MISMATCH / LCX_UNAVAILABLE : kendi cumleleri (arka plan `field` / `lcxCode` ekler; ekrana basilmaz).
+//   LCX_TX_MISMATCH                   : kendi cumlesi (arka plan `field` ekler; ekrana basilmaz).
+//   LCX_UNAVAILABLE                   : `lcxCode` dize degilse "yanit vermiyor"; tabloda varsa kendi cumlesi; baska her dize "hazirlanamadi,
+//                                       hicbir sey gonderilmedi" (lcxBuildRefusalKey; ham kod ekrana basilmaz, yalniz kayda yazilir).
+//   LCX_REFUSED                       : genel takasta bir taraf LCX hissesi (use_rwa): arka plan kart acmadan ve imzadan ONCE reddeder. Kod ekran kodu
+//                                       listesinde DEGIL; LCX yolu olmasa da okunur. Ayni cumle kurali (lcxBuildRefusalKey).
+//   BUILD reddi (LCX_REFUSED ya da LCX_UNAVAILABLE + dize lcxCode) ekranda KALIR (K32.4): bildirim { key, tone, scope } tasir (scope = hesap / mod
+//                                       sayaci + ag + cift + miktar); teklif yolu ayni scope'ta silmez; cift / miktar degisince, yeni onayda ve ag / hesap
+//                                       degisince silinir. Yanit beklenirken cift / miktar / ag ya da hesap / mod degistiyse HICBIR bildirim yazilmaz (K44; sebep yeni istege yapistirilmaz).
 //   INSUFFICIENT_BALANCE / ONCHAIN_FAILED : islem kartinin mevcut metinleri (utils/txErrors.js).
 //   baska her sey (kodsuz { error } ya da LCX_SCREEN_CODES disi kod: ATS ucreti onaylanan tavani asti, sponsor reddi, kilitli
 //   cuzdan...): LCX'e ait DEGIL; arka plan islem kartini sebebiyle 'error' yazdi. Bugunku yol gibi ana sayfaya gidilir (kart
 //   orada). "Teklif alinamadi" denmez: sebep o degil. BASKA MOTOR DENENMEZ.
-const handleLcxSwapResponse = async (resp) => {
+// `scope`: basis kapsami (swap() kurar, lcxScopeOf biciminde). Verilmezse ya da simdiki kapsamdan farkliysa hicbir bildirim yazilmaz (kapali-basarisiz).
+const handleLcxSwapResponse = async (resp, scope) => {
     if (!resp || resp.success || resp.unverified || !(resp.error || resp.code)) return false
     // ILK ALIM KAPISI reddi ({ error: 'STOCK_GATE:<NEDEN>' }) LCX hatasi DEGIL: rejectedByStockGate bunu bant yenilemesiyle isler.
     if (parseStockGateError(resp.error)) return false
     const code = resp.code
-    if (!LCX_SCREEN_CODES.has(code)) return false
+    // LCX_REFUSED (K32.5): genel takasta bir taraf LCX hissesi (use_rwa); arka plan kart acmadan ve imzadan ONCE reddeder. Teklif LCX'ten olmasa da ekranda kalinir.
+    if (code !== 'LCX_REFUSED' && !LCX_SCREEN_CODES.has(code)) return false
     if (code === 'LCX_REQUOTE' || code === 'LCX_QUOTE_MISMATCH') {
         swapData.value = null
         priceImpactAcknowledged.value = false
         await getSwapData()
         await refreshAtsOpFee()
-        // Yeni teklif gelmediyse (red / hata karti cizildi) "yeni teklif gosterildi" denmez.
-        lcxNotice.value = swapData.value ? { key: 'swap.lcx.requoted', tone: 'requote' } : null
+        // Yeni teklif gelmediyse (red / hata karti cizildi) "yeni teklif gosterildi" denmez. Basis kapsami degistiyse not hic yazilmaz (K44).
+        if (scope === lcxScope()) lcxNotice.value = swapData.value ? { key: 'swap.lcx.requoted', tone: 'requote' } : null
         startQuoteTimer()
         return true
     }
     console.error('LCX takas reddedildi:', code, resp.field ?? resp.lcxCode ?? '')
     const key = code === 'LCX_TX_MISMATCH' ? 'swap.lcx.txMismatch'
-        : code === 'LCX_UNAVAILABLE' ? 'swap.lcx.unavailable'
+        : code === 'LCX_UNAVAILABLE' || code === 'LCX_REFUSED' ? lcxBuildRefusalKey(resp.lcxCode)
         : resolveTxError(code) // INSUFFICIENT_BALANCE / ONCHAIN_FAILED
-    lcxNotice.value = { key, tone: 'error' }
+    // BUILD reddi (LCX_REFUSED ya da LCX_UNAVAILABLE + dize lcxCode) KALICIDIR ({ scope } tasir); baska hata bildirimleri bugunku gibi kisa omurludur (scope yok).
+    // K44: ikisi de yalniz basis kapsami hala gecerliyse yazilir. Cift, miktar, ag ya da hesap / mod SWAP yaniti beklenirken degistiyse yanit eski istege aittir:
+    // ekranda kalinir, sebep yeni istege yapistirilmaz.
+    if (scope === lcxScope()) {
+        lcxNotice.value = code === 'LCX_REFUSED' || (code === 'LCX_UNAVAILABLE' && typeof resp.lcxCode === 'string')
+            ? { key, tone: 'error', scope }
+            : { key, tone: 'error' }
+    }
     startQuoteTimer()
     return true
 }
@@ -2515,6 +2594,9 @@ const swap = async() => {
         if(!isValid()) return
         loading.value = true
         lcxNotice.value = null
+        // K32.4 / K44: reddin ait olacagi kapsamin hesap / mod sayaci BASIS ANINDA alinir; ag + cift + miktar GONDERILECEK mesajdan okunur (asagida, SWAP'tan hemen once:
+        // depo okumasi sirasinda cift / miktar degisirse reddedilen islem ekrandaki degil, mesajdaki islemdir).
+        const lcxPressEpoch = lcxScopeEpoch
         // null'a çekilmezse eski (temizlenmiş) id truthy kaldığı için watcher
         // `if(!swapInterval)` koşulunu bir daha geçemiyor: bir Onayla tıklamasından
         // sonra 10 saniyelik teklif yenilemesi bileşen ömrü boyunca ölü kalıyordu.
@@ -2661,10 +2743,13 @@ const swap = async() => {
         // takasla bire bir eslestirir ve yurutmeyi YALNIZ onunla yapar; eslesmezse LCX_* koduyla reddeder.
         if (lcxPath) message.lcxQuote = lcxQuote
 
+        // K44: basis kapsami mesajin KENDI alanlarindan kurulur (lcxScope ile ayni bicim): yanit, SWAP'ta gonderilen islemin yanitidir.
+        const lcxPressScope = lcxScopeOf(lcxPressEpoch, message.chainId, message.inTokenAddress, message.outTokenAddress, message.amount)
         const swapResp = await chrome.runtime.sendMessage({ type: 'SWAP', message })
         // LCX yanitlari kapi reddinden ONCE okunur (handleLcxSwapResponse kapi reddini LCX hatasi saymaz, false doner); kapi
         // reddi ve ana sayfa donusu asagida bugunku gibi: kapi reddi disinda baska kosula baglanmaz (stockGate kaynak kilidi).
-        if (lcxPath && await handleLcxSwapResponse(swapResp)) return
+        // LCX_REFUSED (genel takasta LCX hissesi) teklif LCX'ten olmasa da burada okunur.
+        if ((lcxPath || swapResp?.code === 'LCX_REFUSED') && await handleLcxSwapResponse(swapResp, lcxPressScope)) return
         if (await rejectedByStockGate(swapResp)) return
 
         // ISLEM GONDERILDI -> ANA SAYFA. Send (ConfirmTransaction) ve Bridge zaten boyle

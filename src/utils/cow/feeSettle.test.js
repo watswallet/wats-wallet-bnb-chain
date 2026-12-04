@@ -5,8 +5,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { yorumsuz } from '../../test-utils/kaynakTarama'
-import { buildFeeCall, feeCallDataHash, newFeeState, reconcileFee } from './fee'
+import { buildFeeCall, feeCallDataHash, newFeeState, reconcileFee, feeDebt } from './fee'
 import { createFeeSettler } from './feeSettle'
+import { assertQuoteWithinApproval } from '../atsPaymaster'
 
 const OWNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
 const OTHER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
@@ -635,6 +636,37 @@ describe('settleCowFees: execute hata eslemesi ve makbuz', () => {
     const r2 = await env.run() // resolve UNKNOWN
     expect(r2.outcome).toBe('PENDING')
     expect(executes(env)).toHaveLength(1)
+  })
+
+  // K34.1: ucret tavani asimi (atsPaymaster.assertQuoteWithinApproval'in GERCEK hatasi) bu tuketicide T7 ONCESI gibi davranir:
+  // hata kodsuzdur, bilinmeyen hata sayilir (PENDING/EXECUTE_ERROR). T7'nin `code`'u bunu BLOCKED/NO_SERVICE'e cevirmisti.
+  const tavanHatasi = () => { try { assertQuoteWithinApproval({ freshFee: 2, approvedFee: 1 }) } catch (e) { return e } }
+
+  it('ucret tavani asimi (gercek hata): PENDING/EXECUTE_ERROR, kayit sending, engel yok, borc kilidi 10 dk sonra da surer', async () => {
+    const env = makeEnv([mkRec()], { execute: async () => { throw tavanHatasi() } })
+    expect(await env.run()).toEqual({ outcome: 'PENDING', uid: UID, code: 'EXECUTE_ERROR' })
+    expect(env.store.get(UID).fee.state).toBe('sending')
+    expect(env.store.get(UID).fee.blocker).toBeNull()
+    expect(events(env)).toEqual(['SEND_START'])
+    expect(env.logs).toEqual([['settle:execute_error', undefined]])
+    const borc = feeDebt([...env.store.values()], OWNER, NOW + 10 * 60 * 1000 + 1)
+    expect(borc.lockingUids).toEqual([UID])
+    expect(borc.serviceOnlyUids).toEqual([])
+  })
+
+  it('ucret tavani asimi: 6 deneme siniri isler (6 PENDING/EXECUTE_ERROR, 7. tikte BLOCKED/FEE_STUCK, execute 6)', async () => {
+    const env = makeEnv([mkRec()], {
+      execute: async () => { throw tavanHatasi() },
+      resolve: async () => ({ result: 'NOT_LANDED' }),
+    })
+    const sonuclar = []
+    for (let i = 0; i < 7; i++) {
+      const r = await env.run()
+      sonuclar.push(`${r.outcome}/${r.code}`)
+    }
+    expect(sonuclar).toEqual([...Array(6).fill('PENDING/EXECUTE_ERROR'), 'BLOCKED/FEE_STUCK'])
+    expect(executes(env)).toHaveLength(6)
+    expect(env.store.get(UID).fee.blocker).toBe('FEE_STUCK')
   })
 
   it('hata mesaji / nesnesi kayda ve gunluge YAZILMAZ', async () => {

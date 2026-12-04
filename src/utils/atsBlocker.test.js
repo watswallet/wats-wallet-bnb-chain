@@ -2,6 +2,7 @@
 // olarak yorumlanmamali, ve DONGU kurallari (asagida) burada kilitlenmeli.
 import { describe, it, expect } from 'vitest'
 import { resolveAtsBlocker } from './atsBlocker'
+import { assertQuoteWithinApproval } from './atsPaymaster'
 
 describe('operator kaynakli engeller', () => {
   it('paymaster-paused -> baska ag oner', () => {
@@ -124,5 +125,17 @@ describe('onboarding-steps-missing', () => {
   it('bilinmeyen-kod yoluna DUSMEZ (o yol severity transient verirdi)', () => {
     expect(resolveAtsBlocker('onboarding-steps-missing').severity)
       .not.toBe(resolveAtsBlocker('boyle-bir-kod-yok').severity)
+  })
+})
+
+// K34.1 / K38.5: ucret tavani asimi hatasi (atsPaymaster.assertQuoteWithinApproval'in GERCEK hatasi) hicbir tuketicide "bilinmeyen
+// kod" gibi okunmamali. T7'nin `code`'u onu `transient / refresh-status` kararina cevirmisti (CoW ucret tahsilati, CoW onayi ve gizli
+// iade davranisi degismisti); kodsuz hata T7 ONCESI gibi karara DONUSMEZ. Kapsam: tuketicilerin okudugu tek karar fonksiyonu.
+describe('ucret tavani asimi (K34.1, K38.5)', () => {
+  it('gercek tavan hatasi bir engel kararina DONUSMEZ: kod yok, httpStatus yok -> null (T7 oncesi sonuc)', () => {
+    let e
+    try { assertQuoteWithinApproval({ freshFee: 2, approvedFee: 1 }) } catch (err) { e = err }
+    expect(e).toBeInstanceOf(Error)
+    expect(resolveAtsBlocker(e.code, { httpStatus: e.status })).toBeNull()
   })
 })

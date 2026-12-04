@@ -1,6 +1,7 @@
 // quoteAtsTransfer — /status + /quote birlesimi. Zincir okumasi YALNIZ kaynak zincirin
 // kendisinde (56) yapilir; diger aglarda bakiye /status'un budget.srcBalance'indan gelir.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { lcxMaxTotalGas } from './lcx/gas.js'
 
 const H = vi.hoisted(() => ({ state: {} }))
 
@@ -88,6 +89,46 @@ describe('quoteAtsTransfer — cok cagrili op gazi', () => {
     const r = await quoteAtsTransfer({ chainId: 8453, rpcUrl: 'http://x', address: ADDR, calls: [APPROVE, CALL], opKind: 'swap' })
     // approve: 40000 - 21000 + 15000 = 34000; bagimli cagri: 1.000.000; %25 marj yukari yuvarlanir
     expect(r.gas.callGasLimit).toBe(((34000n + 1000000n) * 125n + 99n) / 100n)
+  })
+
+  // T7 (spec 4.3.3): swap cagrisindaki `lcxGas` tanimlayicisi. ONIZLEME (`standIn`): yer tutucu cagri (data 0x) OLCULMEZ, tum-batch
+  // tahmini bagli hesapta bile atlanir, approve'lar gercekten tahmin edilir. `estimated` bu katmanda YOKTUR (atsSwapFeeQuote ekler).
+  // Bu dosyanin sahte Contract'i getNonce'u bilmez: capraz-zincir tekliflerinde `findPrepaid` okumasi bir uyari basar (eski
+  // testlerde de); yeni testlerin ciktisi temiz kalsin diye uyari burada susturulur.
+  describe('lcxGas tanimlayicisi (T7)', () => {
+    let uyari
+    beforeEach(() => { uyari = vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+    afterEach(() => { uyari.mockRestore() })
+
+    it('bagli hesap + onizleme tanimlayicisi: EntryPoint tahmini yok, callGasLimit = approve + standIn', async () => {
+      H.state.code = DELEGATED
+      const r = await quoteAtsTransfer({
+        chainId: 8453, rpcUrl: 'http://x', address: ADDR, calls: [APPROVE, { ...CALL, lcxGas: { standIn: 1_000_000n } }], opKind: 'swap',
+      })
+      expect(fromEp()).toHaveLength(0)
+      expect((H.state.estimateArgs || []).some((tx) => tx.to === CALL.to)).toBe(false) // yer tutucu olculmedi
+      expect(r.callGasLimit).toBe('1292500') // (34_000n + 1_000_000n) x 1,25
+      expect('estimated' in r).toBe(false)
+    })
+
+    it('tek native cagri + onizleme tanimlayicisi: standIn x 1,25, hicbir tahmin yok', async () => {
+      const r = await quoteAtsTransfer({
+        chainId: 8453, rpcUrl: 'http://x', address: ADDR, calls: [{ ...CALL, value: '1000', lcxGas: { standIn: 4_800_000n } }], opKind: 'swap',
+      })
+      expect(r.callGasLimit).toBe('6000000')
+      expect(H.state.estimateArgs || []).toHaveLength(0)
+      expect('estimated' in r).toBe(false)
+    })
+
+    it('gonderim tanimlayicisi (fallback) + router tahmini revert: yedek 2_000_000n -> callGasLimit 2_542_500n', async () => {
+      H.state.code = '0x'
+      H.state.failTo = CALL.to.toLowerCase()
+      const r = await quoteAtsTransfer({
+        chainId: 8453, rpcUrl: 'http://x', address: ADDR, opKind: 'swap',
+        calls: [APPROVE, { ...CALL, lcxGas: { fallback: 2_000_000n, maxTotal: lcxMaxTotalGas(8453) } }],
+      })
+      expect(r.gas.callGasLimit).toBe(2_542_500n) // (34_000n + 2_000_000n) x 125 / 100
+    })
   })
 })
 

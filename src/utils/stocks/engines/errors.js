@@ -18,8 +18,11 @@ export const PANCAKE_ERROR_CODES = Object.freeze([
  * en fazla %20'sini asiyor (arka plan LCX_SLIPPAGE_LIMIT); ayari dusurmek cozer. REF_PRICE_OFF_CLOSED: referans fiyat reddi (REF_PRICE_OFF) ABD
  * piyasasi kapaliyken (red govdesinde marketOpen === false) gelirse; referans son kapanistir, sebep tutar degil kapali piyasadir.
  * REFERANSSIZ HISSE (ozellik A, Gorev 16): UNREF_CAP islem basi tavan (sunucu unref_cap ya da arka plan LCX_UNREF_CAP), UNREF_PRICE_OFF havuz /
- * piyasa fiyati uyusmuyor (unref_price_off, pricing_unreliable), UNREF_COST toplam maliyet cok yuksek (unref_cost, impact_too_high),
+ * piyasa fiyati uyusmuyor (unref_price_off), UNREF_COST toplam maliyet cok yuksek (unref_cost, impact_too_high),
  * UNREF_BUY_PAUSED alim durduruldu (unref_buy_paused; satis calisir), UNREF_ACK kullanici uyariyi onaylamadi (yerel ya da arka plan LCX_UNREF_ACK).
+ * LCX EKIBI YANITI (L4, L6b): OFF_REFERENCE alinan hisse referans fiyatin belirgin ALTINDA islem goruyor (off_reference; REF_PRICE_OFF'in ters yonu,
+ * kapali-piyasa donusumu YOK), PRICING_UNRELIABLE havuz fiyatina guvenilemiyor (pricing_unreliable; "daha kucuk tutar" DEMEZ, UNREF_PRICE_OFF der),
+ * PREPARE_REFUSED islem hazirlanamadi, hicbir sey gonderilmedi (build reddi: REFUSAL_CODE'da karsiligi olmayan her lcxCode).
  */
 export const LCX_ERROR_CODES = Object.freeze([
   'REF_PRICE_OFF',
@@ -36,6 +39,9 @@ export const LCX_ERROR_CODES = Object.freeze([
   'UNREF_COST',
   'UNREF_BUY_PAUSED',
   'UNREF_ACK',
+  'OFF_REFERENCE',
+  'PRICING_UNRELIABLE',
+  'PREPARE_REFUSED',
 ])
 
 export const ENGINE_ERROR = Object.freeze({
